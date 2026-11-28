@@ -101,7 +101,9 @@ class TestCompanyFields:
         http, fake, labs, _ = crm
         r = _company(http, account_type_id=fake.option(labs, "Referral")["id"])
         assert r.status_code == 422
-        assert r.json()["detail"] == "That account type is not an option in this workspace."
+        assert r.json()["detail"].startswith(
+            "That account type is not an option in this workspace. Valid options: "
+        )
 
     def test_an_option_of_another_workspace_is_refused(self, crm):
         http, fake, _, academy = crm

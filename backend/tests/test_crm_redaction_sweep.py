@@ -462,6 +462,8 @@ def _read_tools(made: dict) -> list[tuple[str, dict]]:
         + [("crm_review_list", {})]
         # Spec 009 S1c: a Viewer reads a thread's summary (FR-CRMAI-SUM-08).
         + [("crm_thread_summary", {"thread_key": made["thread"]["id"]})]
+        # FR-CRM-MCP-12: a Viewer reads the option lists.
+        + [("crm_options", {})]
     )
 
 

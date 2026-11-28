@@ -91,8 +91,9 @@ async def crm_create(
     or later, a next step and its date; it starts at discovery. A company's
     owner defaults to you; a new company starts at lead stage new. A task's
     status is open, waiting (with waiting_on_text), done or cancelled; it
-    starts open. The portal refuses missing required fields with one
-    sentence naming them; relay it."""
+    starts open. Fields that take an option (type_id, role_id, channel_id…)
+    accept its id, key or label: crm_options lists them. The portal refuses
+    missing required fields with one sentence naming them; relay it."""
     if record_type == "drive_link":
         return await _api(ctx, "POST", "/crm/links", params={"workspace": workspace}, body=fields)
     return await _api(
@@ -121,7 +122,9 @@ async def crm_update(
     refused. Lead stages by key: new, contacted, nurturing, qualified,
     disqualified, and partner on a company whose account type is a
     technology, channel or training partner. Task statuses by key: open,
-    waiting, done, cancelled."""
+    waiting, done, cancelled. Fields that take an option (account_type_id,
+    channel_ids, deal_type_id…) accept its id, key or label: crm_options
+    lists them."""
     body = dict(changes)
     if expect_updated_at is not None:
         body["expect_updated_at"] = expect_updated_at
@@ -248,7 +251,7 @@ async def crm_move_stage(
     amount (decimal string), currency (INR, AUD, USD), expected_close_on,
     proposal_sent_on, point_of_contact_id, next_step, next_step_on,
     lost_reason_id, lost_notes, probability. closed_lost needs lost_reason_id
-    and closes the deal's open tasks with a note; when it is the company's
+    (the lost reason's id, key or label: crm_options lists them) and closes the deal's open tasks with a note; when it is the company's
     last open deal, company_on_loss picks nurturing (the default) or
     disqualified. In Nunnari Labs, a move to proposal creates a tentative TVA
     project (project_name names it when the deal's name clashes with an
@@ -738,3 +741,56 @@ async def crm_thread_summary(
         f"/crm/email-threads/{mailbox}:{thread_id}/summary",
         params={"workspace": workspace},
     )
+
+
+# ---------------------------------------------------------------------------
+# Option lists — FR-CRM-MCP-12
+# ---------------------------------------------------------------------------
+
+#: Fixed lists, passed and returned by key rather than by an option id.
+_KEYED_LISTS = {
+    "company.lead_stage",
+    "opportunity.stage",
+    "task.status",
+    "task.bucket",
+    "campaign_member.status",
+}
+
+
+@mcp.tool(annotations=READ)
+async def crm_options(
+    ctx: Context,
+    kind: str | None = None,
+    workspace: str | None = None,
+) -> dict:
+    """ANY MEMBER OF THE WORKSPACE (Admin, Member, Viewer). The options of each of
+    the workspace's picklists, for any field that takes an option id: lost
+    reasons (opportunity.lost_reason), channels (channel), deal types
+    (opportunity.deal_type), engagement models (opportunity.engagement_model),
+    programmes (opportunity.programme, Academy only), contact roles
+    (opportunity.contact_role), task categories (task.category), campaign
+    types and statuses (campaign.type, campaign.status), and a company's
+    account type, relationship status, industry, size, source and (Academy)
+    institution type. Each option has its id, key (null when it has none),
+    label and is_active; only active options can be newly chosen. kind names
+    one list (such as opportunity.lost_reason) to return only that one. Any
+    field that takes an option accepts its id, key or label, any case."""
+    lists = await _api(ctx, "GET", "/crm/lists", params={"workspace": workspace})
+    shown = {
+        list_key: [
+            {
+                "id": o["id"],
+                "key": o.get("system_key"),
+                "label": o["label"],
+                "is_active": o["is_active"],
+            }
+            for o in options
+        ]
+        for list_key, options in lists.items()
+        if list_key not in _KEYED_LISTS
+    }
+    if kind is None:
+        return shown
+    if kind not in shown:
+        raise ToolError(f"No list {kind} in this workspace. Lists: {', '.join(shown)}.")
+    return {kind: shown[kind]}

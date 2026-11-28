@@ -999,6 +999,132 @@ class TestThroughMcp:
         assert actor["channel"] == "mcp"
 
 
+class TestOptionsByIdKeyOrLabel:
+    """FR-CRM-MCP-12, -13 — an option is named by its id, key or label, any
+    case; a refusal lists the valid ones; crm_options reads every list."""
+
+    @staticmethod
+    def _in_house(fake, ws):
+        return fake.add(
+            "crm_select_options",
+            workspace_id=ws["id"],
+            list_key="opportunity.lost_reason",
+            system_key="build_in_house",
+            label="Chose to build in-house",
+            color=None,
+            position=99,
+            is_default=False,
+            is_active=True,
+            is_fixed=False,
+        )
+
+    @pytest.mark.parametrize("named_by", ["key", "label", "id"])
+    def test_closing_lost_with_a_reason_by_key_label_or_id(self, crm, named_by):
+        http, fake, _, academy = crm
+        option = self._in_house(fake, academy)
+        asked = {
+            "key": "BUILD_IN_HOUSE",
+            "label": "  chose to build IN-HOUSE ",
+            "id": option["id"],
+        }[named_by]
+        deal = _deal(http, _company(http)).json()
+        moved = asyncio.run(
+            tools.crm_move_stage(
+                Ctx(OWNER["id"]),
+                deal["id"],
+                "closed_lost",
+                changes={"lost_reason_id": asked},
+                workspace="academy",
+            )
+        )
+        assert moved["opportunity"]["stage"] == "closed_lost"
+        row = fake.rows["crm_opportunities"][deal["id"]]
+        assert row["lost_reason_id"] == option["id"]
+        assert _get(http, deal["id"])["record"]["lost_reason_label"] == "Chose to build in-house"
+
+    def test_a_rejected_reason_lists_the_valid_options(self, crm):
+        http, fake, _, academy = crm
+        option = self._in_house(fake, academy)
+        retired = fake.option(academy, "Other")
+        retired["is_active"] = False
+        deal = _deal(http, _company(http)).json()
+        with pytest.raises(Exception) as refused:
+            asyncio.run(
+                tools.crm_move_stage(
+                    Ctx(OWNER["id"]),
+                    deal["id"],
+                    "closed_lost",
+                    changes={"lost_reason_id": "Too expensive"},
+                    workspace="academy",
+                )
+            )
+        price = _reason(fake, academy)
+        assert str(refused.value) == (
+            "422: That lost reason is not an option in this workspace. Valid options: "
+            f"Price (id {price}); Chose to build in-house (id {option['id']})."
+        )
+        assert fake.rows["crm_opportunities"][deal["id"]]["stage"] == "discovery"
+
+    def test_crm_update_takes_a_deal_type_by_label(self, crm):
+        http, fake, _, academy = crm
+        deal = _deal(http, _company(http)).json()
+        updated = asyncio.run(
+            tools.crm_update(
+                Ctx(OWNER["id"]),
+                "opportunity",
+                deal["id"],
+                {"deal_type_id": "new BUSINESS"},
+                workspace="academy",
+            )
+        )
+        new_business = fake.option(academy, "New business")["id"]
+        assert updated["deal_type_id"] == new_business
+        assert fake.rows["crm_opportunities"][deal["id"]]["deal_type_id"] == new_business
+
+    @pytest.mark.parametrize("workspace", ["labs", "academy"])
+    def test_crm_options_lists_the_workspaces_picklists(self, crm, workspace):
+        _, fake, labs, academy = crm
+        ws = {"labs": labs, "academy": academy}[workspace]
+        # A viewer may read them: Devansh is a viewer in both.
+        listed = asyncio.run(tools.crm_options(Ctx(VIEWER["id"]), workspace=workspace))
+        price = fake.option(ws, "Price")
+        assert listed["opportunity.lost_reason"][0] == {
+            "id": price["id"],
+            "key": "price",
+            "label": "Price",
+            "is_active": True,
+        }
+        roles = listed["opportunity.contact_role"]
+        assert [(o["key"], o["label"]) for o in roles] == [
+            (None, "Champion"),
+            (None, "Decision maker"),
+        ]
+        # Every list holds only this workspace's options.
+        mine = {
+            o["id"]
+            for o in fake.rows["crm_select_options"].values()
+            if o["workspace_id"] == ws["id"]
+        }
+        assert all(o["id"] in mine for options in listed.values() for o in options)
+        # Fixed lists are passed by key, so they are not here.
+        assert not {"opportunity.stage", "company.lead_stage", "task.status"} & set(listed)
+        # Programmes are Academy's (Q-40).
+        assert ("opportunity.programme" in listed) is (workspace == "academy")
+
+    def test_crm_options_returns_one_kind(self, crm):
+        _, fake, _, academy = crm
+        listed = asyncio.run(
+            tools.crm_options(Ctx(OWNER["id"]), kind="opportunity.lost_reason", workspace="academy")
+        )
+        assert list(listed) == ["opportunity.lost_reason"]
+        assert [o["label"] for o in listed["opportunity.lost_reason"]] == ["Price", "Other"]
+        with pytest.raises(Exception) as refused:
+            asyncio.run(
+                tools.crm_options(Ctx(OWNER["id"]), kind="opportunity.programme", workspace="labs")
+            )
+        assert str(refused.value).startswith("No list opportunity.programme in this workspace.")
+
+
 class TestImportHoldsTheNextStepRule:
     """FR-CRM-PIPE-10 through import (S8) — spec §11 AC "an open deal without
     a next step is refused … through the web app, import, MCP or API"; the

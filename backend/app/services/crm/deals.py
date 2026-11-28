@@ -85,14 +85,16 @@ def _person(ws: base.Workspace, person_id: str | None) -> None:
         base.live(ws.id, "person", person_id)
 
 
-def _option(ws: base.Workspace, option_id: str | None, list_key: str, what: str) -> None:
-    if option_id is None:
-        return
-    option = ws.facts.options.get(option_id)
-    if option is None or option["list_key"] != list_key:
-        raise CrmRefused(422, f"That {what} is not an option in this workspace.")
+def _option(ws: base.Workspace, asked: str | None, list_key: str, what: str) -> str | None:
+    """The id of the option `asked` names, by id, key or label (FR-CRM-MCP-13)."""
+    if asked is None:
+        return None
+    option = base.find_option(ws, list_key, asked)
+    if option is None:
+        raise base.not_an_option(ws, list_key, what)
     if not option["is_active"]:
         raise CrmRefused(422, f"“{option['label']}” is no longer offered for {what}.")
+    return option["id"]
 
 
 def _labelled(ws: base.Workspace, company: dict[str, Any]) -> dict[str, Any]:
@@ -139,7 +141,7 @@ def create(
     seen: set[str] = set()
     for c in contacts:
         _person(ws, c.person_id)
-        _option(ws, c.role_id, "opportunity.contact_role", "role in deal")
+        c.role_id = _option(ws, c.role_id, "opportunity.contact_role", "role in deal")
         if c.person_id in seen:
             raise CrmRefused(422, "A person is a contact on a deal once.")
         seen.add(c.person_id)
@@ -311,7 +313,10 @@ def _plan(
 
     changes = body.changes.model_dump(mode="json", exclude_unset=True)
     _person(ws, changes.get("point_of_contact_id"))
-    _option(ws, changes.get("lost_reason_id"), "opportunity.lost_reason", "lost reason")
+    if changes.get("lost_reason_id") is not None:
+        changes["lost_reason_id"] = _option(
+            ws, changes["lost_reason_id"], "opportunity.lost_reason", "lost reason"
+        )
     try:
         _money(ws, changes, row)
     except CrmRefused as refused:
@@ -760,7 +765,7 @@ def add_contact(ctx: Any, deal_id: str, payload: ContactIn) -> dict[str, Any]:
     ws = base.load(ctx)
     base.live(ws.id, "opportunity", deal_id)
     _person(ws, payload.person_id)
-    _option(ws, payload.role_id, "opportunity.contact_role", "role in deal")
+    payload.role_id = _option(ws, payload.role_id, "opportunity.contact_role", "role in deal")
     done = store.apply(
         actor(ctx),
         [
