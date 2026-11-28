@@ -200,6 +200,36 @@ def load(ctx: Any) -> Workspace:
     return Workspace(ctx, show.Facts(options=options, names=names, role=ctx.role), members)
 
 
+def find_option(ws: Workspace, list_key: str, asked: Any) -> dict[str, Any] | None:
+    """FR-CRM-MCP-13 — an option of `list_key` named by its id, its key or its
+    label, any case, in that order; None when nothing matches."""
+    if not isinstance(asked, str) or not asked.strip():
+        return None
+    text = asked.strip().lower()
+    listed = [o for o in ws.facts.options.values() if o["list_key"] == list_key]
+    for match in (
+        lambda o: str(o["id"]).lower() == text,
+        lambda o: (o.get("system_key") or "").lower() == text,
+        lambda o: o["label"].lower() == text,
+    ):
+        found = next((o for o in listed if match(o)), None)
+        if found is not None:
+            return found
+    return None
+
+
+def not_an_option(ws: Workspace, list_key: str, what: str) -> CrmRefused:
+    """FR-CRM-MCP-13 — the refusal, naming the list's active options."""
+    active = sorted(
+        (o for o in ws.facts.options.values() if o["list_key"] == list_key and o["is_active"]),
+        key=lambda o: o.get("position") or 0,
+    )
+    valid = "; ".join(f"{o['label']} (id {o['id']})" for o in active) or "none yet"
+    return CrmRefused(
+        422, f"That {what} is not an option in this workspace. Valid options: {valid}."
+    )
+
+
 def check_fields(ws: Workspace, kind: str, values: dict[str, Any], existing: dict | None) -> None:
     """FR-CRM-CO-01, FR-CRM-PER-01 — every rule a field's note states."""
     ctx = ws.ctx
@@ -223,6 +253,33 @@ def check_fields(ws: Workspace, kind: str, values: dict[str, Any], existing: dic
     if why:
         raise CrmRefused(422, why)
 
+    for f in objects.FIELDS[kind]:
+        if f.name not in values or not f.list_key or not f.name.endswith(("_id", "_ids")):
+            continue
+        chosen = values[f.name]
+        asked = chosen if isinstance(chosen, list) else [chosen] if chosen else []
+        before = (existing or {}).get(f.name)
+        kept = set(before if isinstance(before, list) else [before] if before else [])
+        ids = []
+        for name in asked:
+            option = find_option(ws, f.list_key, name)
+            if option is None:
+                raise not_an_option(ws, f.list_key, f.label.lower())
+            ids.append(option["id"])
+        # Saved as ids, whatever named them (FR-CRM-MCP-13).
+        if isinstance(chosen, list):
+            values[f.name] = chosen = ids
+        elif chosen:
+            values[f.name] = ids[0]
+        for option_id in ids:
+            option = ws.facts.options[option_id]
+            if not option["is_active"] and option_id not in kept:
+                raise CrmRefused(
+                    422, f"“{option['label']}” is no longer offered for {f.label.lower()}."
+                )
+        if isinstance(chosen, list) and len(set(chosen)) != len(chosen):
+            raise CrmRefused(422, f"{f.label} lists the same option twice.")
+
     if "lead_stage" in values and (
         existing is None or values["lead_stage"] != existing.get("lead_stage")
     ):
@@ -233,24 +290,6 @@ def check_fields(ws: Workspace, kind: str, values: dict[str, Any], existing: dic
         )
         if why:
             raise CrmRefused(422, why)
-
-    for f in objects.FIELDS[kind]:
-        if f.name not in values or not f.list_key or not f.name.endswith(("_id", "_ids")):
-            continue
-        chosen = values[f.name]
-        ids = chosen if isinstance(chosen, list) else [chosen] if chosen else []
-        before = (existing or {}).get(f.name)
-        kept = set(before if isinstance(before, list) else [before] if before else [])
-        for option_id in ids:
-            option = ws.facts.options.get(option_id)
-            if option is None or option["list_key"] != f.list_key:
-                raise CrmRefused(422, f"That {f.label.lower()} is not an option in this workspace.")
-            if not option["is_active"] and option_id not in kept:
-                raise CrmRefused(
-                    422, f"“{option['label']}” is no longer offered for {f.label.lower()}."
-                )
-        if isinstance(chosen, list) and len(set(chosen)) != len(chosen):
-            raise CrmRefused(422, f"{f.label} lists the same option twice.")
 
     if kind == "company" and existing is not None and "account_type_id" in values:
         why = objects.account_type_refusal(

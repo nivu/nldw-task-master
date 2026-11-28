@@ -732,6 +732,8 @@ TOOL_READS = [
     ("crm_search", {"query": MARK, "workspace": "labs"}),
     ("crm_dashboard", {"workspace": "labs"}),
     ("crm_review_list", {"workspace": "labs"}),
+    # FR-CRM-MCP-12: the lists are the workspace's own.
+    ("crm_options", {"workspace": "labs"}),
 ] + [
     ("crm_list", {"object": obj, "workspace": "labs"})
     for obj in ("company", "person", "opportunity", "task", "note", "campaign", "campaign_member")

@@ -58,6 +58,8 @@ CALLER_LINES = {
     "crm_review_decide": "WORKSPACE ADMINS AND MEMBERS. CONFIRM FIRST:",
     # Spec 009 contracts §3 (S1c).
     "crm_thread_summary": "ANY MEMBER OF THE WORKSPACE (Admin, Member, Viewer).",
+    # FR-CRM-MCP-12.
+    "crm_options": "ANY MEMBER OF THE WORKSPACE (Admin, Member, Viewer).",
 }
 READS = {
     "crm_workspaces",
@@ -68,6 +70,7 @@ READS = {
     "crm_dashboard",
     "crm_review_list",
     "crm_thread_summary",
+    "crm_options",
 }
 DESTRUCTIVE = {"crm_move_stage", "crm_handoff", "crm_merge"}
 
@@ -993,10 +996,10 @@ class TestDashboardAndCsvImport:
     """S11b — `crm_dashboard` (contracts §3 tool 18) and `crm_import` with a
     CSV of one object."""
 
-    def test_all_twenty_one_tools_exist(self):
+    def test_all_twenty_two_tools_exist(self):
         # Spec 009 S1b adds crm_review_list and crm_review_decide, S1c
-        # crm_thread_summary (FR-CRMAI-MCP-01).
-        assert len([n for n in _tools() if n.startswith("crm_")]) == 21
+        # crm_thread_summary (FR-CRMAI-MCP-01); FR-CRM-MCP-12 crm_options.
+        assert len([n for n in _tools() if n.startswith("crm_")]) == 22
 
     def test_review_decide_takes_an_ignore_for_a_new_lead(self):
         # Spec 010 contracts §3 (PD-18): no new tool; crm_review_decide gains
@@ -1120,9 +1123,9 @@ class TestDashboardAndCsvImport:
             )
 
 
-#: FR-CRM-MCP-01, the eighteen, and spec 009's three (FR-CRMAI-MCP-01),
-#: written out.
-TWENTY_ONE = {
+#: FR-CRM-MCP-01, the eighteen, spec 009's three (FR-CRMAI-MCP-01) and
+#: crm_options (FR-CRM-MCP-12), written out.
+TWENTY_TWO = {
     "crm_workspaces",
     "crm_today",
     "crm_search",
@@ -1144,6 +1147,7 @@ TWENTY_ONE = {
     "crm_review_list",
     "crm_review_decide",
     "crm_thread_summary",
+    "crm_options",
 }
 
 #: FR-CRM-MCP-02, purpose by purpose: the tool that serves it and the words
@@ -1181,6 +1185,8 @@ PURPOSES = {
         "Approves, edits and approves, or dismisses one",
     ),
     "one thread's AI summary": ("crm_thread_summary", "One email thread's AI"),
+    # FR-CRM-MCP-12.
+    "the options of each picklist": ("crm_options", "The options of each of"),
 }
 
 #: One call of each tool with the least it takes.
@@ -1206,19 +1212,20 @@ ONE_CALL_EACH = {
     "crm_review_list": {},
     "crm_review_decide": {"item_id": C1, "decision": "dismiss"},
     "crm_thread_summary": {"thread_key": f"{C1}:18f2a"},
+    "crm_options": {},
 }
 
 
 class TestTheFinalSet:
     """S12 — FR-CRM-MCP-01, -02, -05, -11; FR-CRM-CHG-07."""
 
-    def test_exactly_the_twenty_one_crm_tools(self, monkeypatch):
+    def test_exactly_the_twenty_two_crm_tools(self, monkeypatch):
         tools = _tools()
         crm_tools = {name for name in tools if name.startswith("crm_")}
         # The set, exactly: none missing, none extra (crm_audit is Phase 2).
-        assert crm_tools == TWENTY_ONE
-        assert len(TWENTY_ONE) == 21 and set(CALLER_LINES) == TWENTY_ONE
-        for name in TWENTY_ONE:
+        assert crm_tools == TWENTY_TWO
+        assert len(TWENTY_TWO) == 22 and set(CALLER_LINES) == TWENTY_TWO
+        for name in TWENTY_TWO:
             tool = tools[name]
             # Who may call, in capitals, first (FR-CRM-MCP-11).
             assert tool.description.startswith(CALLER_LINES[name]), name
@@ -1235,18 +1242,19 @@ class TestTheFinalSet:
             assert ("workspace" in properties) is (name != "crm_workspaces"), name
             assert "workspace" not in tool.input_schema.get("required", []), name
         # One `_api` call per invocation: each tool is one route call.
-        assert set(ONE_CALL_EACH) == TWENTY_ONE
+        assert set(ONE_CALL_EACH) == TWENTY_TWO
         for name, kwargs in ONE_CALL_EACH.items():
-            recorder = Recorder()
+            # crm_options reshapes the lists it reads: give it none.
+            recorder = Recorder({} if name == "crm_options" else None)
             monkeypatch.setattr(crm, "_api", recorder)
             asyncio.run(getattr(crm, name)(Ctx("u"), **kwargs))
             assert len(recorder.calls) == 1, (name, recorder.calls)
         # Every purpose of FR-CRM-MCP-02 is served by a named tool.
         for purpose, (name, words) in PURPOSES.items():
-            assert name in TWENTY_ONE, purpose
+            assert name in TWENTY_TWO, purpose
             assert words in tools[name].description, (purpose, name)
         assert {"bucket", "category"} <= set(tools["crm_add_task"].input_schema["properties"])
-        assert {name for name, _ in PURPOSES.values()} == TWENTY_ONE - {"crm_complete_task"}
+        assert {name for name, _ in PURPOSES.values()} == TWENTY_TWO - {"crm_complete_task"}
 
 
 class TestReviewTools:

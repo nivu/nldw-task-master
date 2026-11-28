@@ -372,18 +372,25 @@ source** to each mailbox (`crm_mailboxes.capture_source`): `labels`
 
 ## The MCP tools
 
-Twenty-one `crm_*` tools (`app/mcp/crm.py`): `crm_workspaces`, `crm_today`,
+Twenty-two `crm_*` tools (`app/mcp/crm.py`): `crm_workspaces`, `crm_today`,
 `crm_search`, `crm_get`, `crm_list`, `crm_create`, `crm_update`,
 `crm_move_stage`, `crm_handoff`, `crm_set_next_step`, `crm_add_task`,
 `crm_complete_task`, `crm_add_note`, `crm_merge`, `crm_import`,
 `crm_campaign_members`, `crm_dashboard`, `crm_run_email_sync`, and spec
-009's `crm_review_list`, `crm_review_decide` and `crm_thread_summary`. Each is one
+009's `crm_review_list`, `crm_review_decide` and `crm_thread_summary`, and
+`crm_options`, the workspace's option lists. Each is one
 route call. Each description opens with who may call it, in capitals; every
 write says CONFIRM FIRST and is annotated as a write (destructive for a
 stage move, the handoff and a merge). Every tool takes an optional
 `workspace`; the route applies D13. CRM routes are exempt from spec 004's
 "one tool per route" rule (FR-CRM-CHG-07); `tests/test_crm_mcp.py` holds the
-set to exactly these eighteen.
+set to exactly these twenty-two.
+
+A write that takes an option (any `*_id`/`*_ids` list field, a lost reason,
+a contact's role) accepts its id, key or label, any case:
+`records.find_option` resolves it and the id is stored; a miss is refused
+with the list's active options (`records.not_an_option`). The web app's
+routes get the same.
 
 ## The intelligence layer
 
