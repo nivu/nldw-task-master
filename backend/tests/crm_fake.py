@@ -354,6 +354,10 @@ DEFAULTS = {
         "waiting_on_text": None,
         "source": "manual",
         "source_ref": None,
+        # 012 (077).
+        "outcome": None,
+        "criteria": [],
+        "submitted_at": None,
         **_FLAGS,
         **_TRASH,
     },
@@ -4375,6 +4379,20 @@ class FakeCrmStore:
                 broken("tasks_tags")
             if row.get("workspace_id") is None and row.get("category_id"):
                 broken("tasks_category_crm_only")
+            # 077.
+            outcome, criteria = row.get("outcome"), row.get("criteria") or []
+            if outcome is not None and not 1 <= len(str(outcome).strip()) <= 500:
+                broken("tasks_outcome")
+            if len(criteria) > 5 or any(not 1 <= len(str(c).strip()) <= 200 for c in criteria):
+                broken("tasks_criteria")
+            if outcome is None and criteria:
+                broken("tasks_criteria_need_outcome")
+            if row.get("submitted_at") is not None and (
+                row["status"] != "waiting" or outcome is None
+            ):
+                broken("tasks_submitted")
+            if outcome is not None and row.get("workspace_id") is not None:
+                broken("tasks_outcome_no_workspace")
         if table == "crm_campaigns":
             budget = row.get("budget")
             for column in ("budget_currency", "budget_in_inr", "budget_fx_rate"):

@@ -13,12 +13,23 @@ come before `/tasks/{id}`.
 
 from __future__ import annotations
 
-from app.api.tasks import brief, comments, inbox, lifeos, review, tasks, templates, voice
+from app.api.tasks import (
+    brief,
+    comments,
+    inbox,
+    lifeos,
+    review,
+    signoff,
+    tasks,
+    templates,
+    voice,
+)
 
 ROUTERS = [
     lifeos.router,
     brief.router,
     comments.router,
+    signoff.router,
     templates.router,
     voice.router,
     inbox.router,

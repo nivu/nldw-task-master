@@ -111,6 +111,14 @@ export const removeTaskLink = (id: string, linkId: string) =>
 
 export const acceptTask = (id: string) => call<TaskOut>(`/${id}/accept`, { method: "POST" });
 
+/** Spec 012 FR-AGT-REV-02 — the assignee asks the requester to sign it off. */
+export const submitTask = (id: string, note: string) =>
+  call<TaskOut>(`/${id}/submit`, { method: "POST", ...body({ note }) });
+
+/** Spec 012 FR-AGT-REV-04 — the requester sends it back with what is missing. */
+export const sendBackTask = (id: string, note: string) =>
+  call<TaskOut>(`/${id}/send-back`, { method: "POST", ...body({ note }) });
+
 export const handBackTask = (id: string, note: string) =>
   call<TaskOut>(`/${id}/hand-back`, { method: "POST", ...body({ note }) });
 

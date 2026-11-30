@@ -62,7 +62,7 @@ SELLER = {
 
 
 class TestLevels:
-    """FR-TASK-ROLL-01 — cumulative 0-4, own level else the default."""
+    """FR-TASK-ROLL-01 — cumulative 0-5 (012 FR-AGT-ROLL-01), own level else the default."""
 
     @pytest.mark.parametrize(
         ("own", "default", "level"), [(None, 0, 0), (None, 2, 2), (3, 0, 3), (0, 4, 0)]
@@ -157,9 +157,14 @@ class TestUpdateUser:
         assert people.profiles["u-staff"]["tasks_level"] is None
         assert people.audit[-1]["after"] == {"tasks_level": None}
 
-    @pytest.mark.parametrize("value", [5, -1, "three", 1.5])
-    def test_only_0_to_4_or_default(self, people, value):
+    @pytest.mark.parametrize("value", [6, -1, "three", 1.5])
+    def test_only_0_to_5_or_default(self, people, value):
         assert _patch("u-staff", {"tasks_level": value}).status_code == 422
+
+    def test_level_5_switches_on_outcomes(self, people):
+        """012 FR-AGT-ROLL-01."""
+        assert _patch("u-staff", {"tasks_level": 5}).status_code == 200
+        assert people.profiles["u-staff"]["tasks_level"] == 5
 
     def test_allowed_on_a_crm_only_account(self, people):
         r = _patch("u-crm", {"tasks_level": 1})
@@ -196,20 +201,20 @@ class TestTheMcpTool:
 
 
 class TestTheDefault:
-    """FR-TASK-ROLL-01, TP-11 — set through `update_setting`, 0 to 4."""
+    """FR-TASK-ROLL-01, TP-11; 012 FR-AGT-ROLL-01 — set through `update_setting`, 0 to 5."""
 
-    @pytest.mark.parametrize("value", [0, 4, "2"])
-    def test_a_whole_number_from_0_to_4(self, people, value):
+    @pytest.mark.parametrize("value", [0, 4, 5, "2"])
+    def test_a_whole_number_from_0_to_5(self, people, value):
         r = TestClient(app).put("/api/v1/admin/settings/tasks_default_level", json={"value": value})
         assert r.status_code == 200, r.text
         assert people.settings["tasks_default_level"] == int(value)
 
-    @pytest.mark.parametrize("value", [5, -1, "x", True, 1.5, None])
+    @pytest.mark.parametrize("value", [6, -1, "x", True, 1.5, None])
     def test_anything_else_is_refused(self, people, value):
         r = TestClient(app).put("/api/v1/admin/settings/tasks_default_level", json={"value": value})
         assert (r.status_code, r.json()["detail"]) == (
             422,
-            "tasks_default_level must be a whole number from 0 to 4.",
+            "tasks_default_level must be a whole number from 0 to 5.",
         )
         assert people.settings["tasks_default_level"] == 0
 

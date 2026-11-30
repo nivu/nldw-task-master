@@ -75,6 +75,20 @@ export interface TaskOut {
   /** Phase 3 (FR-TASK-RRULE-01): an RRULE body such as
    *  `FREQ=WEEKLY;BYDAY=MO,TH`, or null. */
   recurrence: string | null;
+  /** Spec 012 FR-AGT-OUT-01: what done looks like, or null. */
+  outcome: string | null;
+  /** Spec 012 FR-AGT-OUT-01: at most five checks; empty without an outcome. */
+  criteria: string[];
+  /** Spec 012 FR-AGT-REV-01 to -05. */
+  sign_off: TaskSignOff;
+}
+
+/** Spec 012 — whether the task needs sign-off, when it was submitted, and
+ *  what the reader may do about it. */
+export interface TaskSignOff {
+  needed: boolean;
+  submitted_at: string | null;
+  may: { set_outcome: boolean; submit: boolean; approve: boolean; send_back: boolean };
 }
 
 /** Contracts §2 — GET /tasks/{id}/comments (FR-TASK-DEL-04). */
@@ -82,8 +96,9 @@ export interface TaskComment {
   id: string;
   author: TaskPersonRef;
   body: string;
-  /** A hand-back's note is kept as a comment (FR-TASK-DEL-03). */
-  kind: "comment" | "hand_back";
+  /** A hand-back's note is kept as a comment (FR-TASK-DEL-03); spec 012
+   *  adds a submission's note (`evidence`) and a send-back's (`sent_back`). */
+  kind: "comment" | "hand_back" | "evidence" | "sent_back";
   created_at: string;
   may_delete: boolean;
 }
@@ -116,6 +131,8 @@ export interface TaskHistoryEntry {
 export interface TaskDetail extends TaskOut {
   subtasks: TaskOut[];
   history: TaskHistoryEntry[];
+  /** Spec 012 FR-AGT-REV-04: the submission and send-back notes, oldest first. */
+  sign_off_notes: TaskComment[];
 }
 
 /** GET /tasks — My Tasks. */
@@ -218,6 +235,9 @@ export interface TaskPatch {
   category_id?: string | null;
   /** Phase 3: null ends the series (FR-TASK-RRULE-04). */
   recurrence?: string | null;
+  /** Spec 012 FR-AGT-OUT-02: the requester only; null removes it. */
+  outcome?: string | null;
+  criteria?: string[];
   expect_updated_at?: string;
 }
 

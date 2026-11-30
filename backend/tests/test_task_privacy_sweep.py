@@ -382,6 +382,13 @@ FIXTURES: dict[tuple[str, str], Callable[[Sweep, str], list[Answer]]] = {
     ("POST", f"{TASKS}/{{id}}/hand-back"): lambda s, who: _each(
         s, who, "POST", "/hand-back", json={"note": "x"}
     ),
+    # 012 S1 (NFR-AGT-03).
+    ("POST", f"{TASKS}/{{id}}/submit"): lambda s, who: _each(
+        s, who, "POST", "/submit", json={"note": "Done, see the folder"}
+    ),
+    ("POST", f"{TASKS}/{{id}}/send-back"): lambda s, who: _each(
+        s, who, "POST", "/send-back", json={"note": "Add the date"}
+    ),
     ("GET", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(s, who, "GET", "/comments"),
     ("POST", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(
         s, who, "POST", "/comments", json={"body": "x"}

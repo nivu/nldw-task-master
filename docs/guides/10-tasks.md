@@ -151,6 +151,21 @@ it has not been switched on for you.
   someone you could give the task to, and naming them does not show them the
   task.
 
+## Outcomes and sign-off
+
+If outcomes are switched on for you, a task you give someone can say **what
+done looks like**, with up to five checks. Open the task and choose **Add an
+outcome**.
+
+- The person doing it sees the outcome and a **Submit** button in place of
+  the Done box. Submitting asks for a short note: what they did and where to
+  see it. You are told once.
+- You then **Approve** it (it is done, and they are told) or **Send back**
+  with what is missing (it goes back to them, and they are told).
+- The notes stay on the task, so anyone who can see it can see how it was
+  signed off.
+- CRM tasks cannot have an outcome yet.
+
 ## Waiting on, Assigned by me and the brief
 
 My Tasks has four views across the top, and a fifth, **Inbox**, with the

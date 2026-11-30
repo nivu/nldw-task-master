@@ -7,6 +7,9 @@ task" (`parent_field`), who can see the task (`audience`) and what the viewer
 may do (`sight`, `may_delete`). A CRM task's status and bucket labels come
 from its workspace's lists; every other label from `domain/tasks/labels`. No
 hours, cost or day-log field ever (FR-TASK-LOG-08).
+
+Spec 012 S1 adds `outcome`, `criteria` and `sign_off`
+(`domain/tasks/outcomes.state`), seen by whoever may see the task.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from app.domain.tasks import delegation, labels, rules, visibility
+from app.domain.tasks import delegation, labels, outcomes, rules, visibility
 from app.domain.tasks.visibility import TaskFacts, Viewer
 from app.services.crm import store as crm_store
 from app.services.crm.records import link_names
@@ -78,23 +81,23 @@ def present(viewer: Viewer, rows: list[dict[str, Any]], *, today: date) -> list[
         )
         for w in ws_ids
     }
-    people = {
-        p["id"]: p["display_name"]
-        for p in store.get_profiles(
-            sorted(
-                {
-                    pid
-                    for r in rows
-                    for pid in (
-                        r.get("assignee_id"),
-                        r.get("created_by"),
-                        r.get("waiting_on_id"),
-                    )
-                    if pid
-                }
-            )
+    profiles = store.get_profiles(
+        sorted(
+            {
+                pid
+                for r in rows
+                for pid in (
+                    r.get("assignee_id"),
+                    r.get("created_by"),
+                    r.get("waiting_on_id"),
+                )
+                if pid
+            }
         )
-    }
+    )
+    people = {p["id"]: p["display_name"] for p in profiles}
+    # 012 FR-AGT-REV-07: a requester who has left signs nothing off.
+    active = {p["id"] for p in profiles if p.get("is_active")}
     # FR-TASK-VIS-04: a count holds only the subtasks this viewer may see,
     # each checked on its own (FR-TASK-DATA-09).
     children = store.subtasks(ids)
@@ -215,6 +218,13 @@ def present(viewer: Viewer, rows: list[dict[str, Any]], *, today: date) -> list[
                 "accepted_at": row.get("accepted_at"),
                 # Phase 3 (FR-TASK-RRULE-01): the RRULE body, or null.
                 "recurrence": row.get("recurrence"),
+                # 012 S1 (FR-AGT-OUT-04, FR-AGT-REV-09): what finished means,
+                # and what this reader may do about its sign-off.
+                "outcome": row.get("outcome"),
+                "criteria": row.get("criteria") or [],
+                "sign_off": outcomes.state(
+                    row, viewer.id, viewer.tasks_level, row.get("created_by") in active
+                ),
             }
         )
     return out

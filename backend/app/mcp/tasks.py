@@ -130,7 +130,11 @@ async def task_update(
     changes may hold title, notes, status (open, waiting, done, cancelled),
     due_on, bucket, priority, tags, assignee_id, parent_id, waiting_on_id,
     waiting_on_text and category_id. Changing the bucket never changes the
-    due date."""
+    due date. On a task with no workspace that the caller created, changes
+    may also hold outcome (one sentence saying what will be true when it is
+    finished) and criteria (up to five short checks), once outcomes are
+    switched on for them; a task with an outcome that someone else is doing
+    is marked done only by the person who asked for it."""
     body = dict(changes)
     if expect_updated_at is not None:
         body["expect_updated_at"] = expect_updated_at
@@ -140,7 +144,9 @@ async def task_update(
 @mcp.tool(annotations=WRITE)
 async def task_complete(ctx: Context, task_id: str) -> dict:
     """ANYONE WITH MY TASKS SWITCHED ON, ON A TASK THEY MAY CHANGE. CONFIRM
-    FIRST. Marks a task done."""
+    FIRST. Marks a task done. A task with an outcome that someone else asked
+    for is refused: its assignee submits it for sign-off in the portal, and
+    the person who asked for it marks it done, which approves it."""
     return await _api(ctx, "POST", f"{_task_path(task_id)}/complete")
 
 

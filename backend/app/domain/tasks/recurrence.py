@@ -184,6 +184,9 @@ COPIED: Final = (
     "series_id",
     "assigned_by",
     "accepted_at",
+    # 012 FR-AGT-OUT-05: the outcome and its criteria, never a submission.
+    "outcome",
+    "criteria",
 )
 
 

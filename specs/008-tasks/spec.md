@@ -312,7 +312,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 | FR-TASK-LIST-02 | **Effective bucket** (TP-06). A task due today or earlier MUST show in Today whatever its stored bucket. Nothing is rewritten at night: there is no roll-over job. "Today" is the caller's date in their time zone (FR-TASK-CHG-06). |
 | FR-TASK-LIST-03 | An overdue task MUST show "N days overdue", computed when read, by the rule of the CRM's Task overdue flag (`007` FR-CRM-FLAG). |
 | FR-TASK-LIST-04 | Moving a task between sections is one drag or one tap and changes the bucket only. Changing the bucket never changes the due date. |
-| FR-TASK-LIST-05 | Completing a task is one tap; it can be undone (back to Open) from the done list. |
+| FR-TASK-LIST-05 | Completing a task is one tap; it can be undone (back to Open) from the done list. *Amended 1 December 2026 by `012` FR-AGT-CHG-02: a task that needs sign-off (`012` FR-AGT-REV-03) is submitted by its assignee and marked done by its requester.* |
 | FR-TASK-LIST-06 | A task opens in a side panel with every field, its links (each opening its record or project, if the caller may see it), its parent and subtasks, who can see it (FR-TASK-VIS-08), and the task's history, subject to FR-TASK-VIS-05 (TP-16). |
 | FR-TASK-LIST-07 | My Tasks MUST filter by tag, priority, link and text (TP-15). |
 | FR-TASK-LIST-08 | My Tasks is one page reachable from the TVA sidebar and from the CRM navigation, for staff and `crm_only` accounts alike (T6). It reads and writes only through `/api/proxy`. |
@@ -356,7 +356,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 
 | ID | Requirement |
 |---|---|
-| FR-TASK-ROLL-01 | Each phase MUST be switched on per person (C6), so the owner can switch it on for himself first, then the core team, then everyone. The switch is a cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (TP-11). |
+| FR-TASK-ROLL-01 | Each phase MUST be switched on per person (C6), so the owner can switch it on for himself first, then the core team, then everyone. The switch is a cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (TP-11). *Amended 1 December 2026 by `012` FR-AGT-CHG-01: the level runs 0–5; level 5 switches on outcomes and sign-off.* |
 | FR-TASK-ROLL-02 | Only a TVA admin MAY switch a phase on or off for a person, from the Admin People page and the existing `update_user` tool. Changes are audited. |
 | FR-TASK-ROLL-03 | The switch MUST be enforced in the backend: a task route or tool of a phase not switched on for the caller answers 403 "Tasks are not switched on for you yet." The web app hides what is not switched on. |
 | FR-TASK-ROLL-04 | Assigning a task with no workspace to someone without phase 1 switched on MUST be refused 422 "*Name* does not have My Tasks yet." |
@@ -374,7 +374,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 | FR-TASK-DEL-02 | A task assigned by someone else shows as **New** in the assignee's My Tasks until they accept it, comment on it, change it or complete it. |
 | FR-TASK-DEL-03 | The assignee MAY comment, complete, or **hand it back** with a note: the assignee becomes the creator again and the note is kept as a comment. |
 | FR-TASK-DEL-04 | Comments are short texts on a task (at most 2,000 characters), visible to whoever may see the task, audited, never edited, deletable by their author. |
-| FR-TASK-DEL-05 | The creator MUST be told, through the same channel, when someone else completes or hands back their task. |
+| FR-TASK-DEL-05 | The creator MUST be told, through the same channel, when someone else completes or hands back their task. *Amended 1 December 2026 by `012` FR-AGT-CHG-03: on a task that needs sign-off the creator is told when it is submitted, and the assignee when it is approved or sent back.* |
 | FR-TASK-DEL-06 | Setting status Waiting MUST require Waiting on. The person named in Waiting on MUST be someone the caller may assign (as `@name` in FR-TASK-ADD-03), and gains no sight of the task (§3.1). A waiting task untouched for N days (default 5, each person may change it, 1–30) MUST appear in the creator's morning brief as "nudge?". |
 | FR-TASK-DEL-07 | Messages carry only ids in the job queue; the text is built when sent (as today's notification jobs). Each is sent once (a sent marker per task and event). |
 | FR-TASK-DEL-08 | The CRM's due and overdue reminders (automation 7) stay as they are, for CRM tasks only. No new reminder is sent for other tasks; the morning brief carries them. |
@@ -627,7 +627,7 @@ written on 18 October 2026.
 | **TP-08** | Morning brief and weekly review delivery | A brief "Claude can deliver" | A page and a tool only; no new pushed message (FR-TASK-BRIEF-03, FR-TASK-REVIEW-01). | Owner accepted 18 Oct 2026 |
 | **TP-09** | Accepted and ignored suggestions | Unstated | Nothing stored: a suggestion whose title is already in a note that day shows as added; ignore lasts for the screen only (FR-TASK-LOG-05). | Owner accepted 18 Oct 2026 |
 | **TP-10** | Who runs the Life OS import | The owner | Only the owner (`profiles.is_owner`); web-only, with no tool (FR-TASK-IMP-01, FR-TASK-CHG-03). | Owner accepted 18 Oct 2026 |
-| **TP-11** | Form of the per-person switch | Feature flag | A cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (FR-TASK-ROLL-01). | Owner accepted 18 Oct 2026 |
+| **TP-11** | Form of the per-person switch | Feature flag | A cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (FR-TASK-ROLL-01). | Owner accepted 18 Oct 2026 *Amended 1 December 2026 by `012` FR-AGT-CHG-01: 0–5.* |
 | **TP-12** | Keeping deleted tasks with no workspace | Unstated | Kept 90 days, then removed by the daily purge job (FR-TASK-DATA-11). | Owner accepted 18 Oct 2026 |
 | **TP-13** | Project links per task | Unstated (T3 allows several links) | At most one TVA project per task (Links field, FR-TASK-LOG-01/-04). | Owner accepted 18 Oct 2026 |
 | **TP-14** | Tag limits | Free tags | At most 40 characters each, at most 10 per task (Tags field). | Owner accepted 18 Oct 2026 |

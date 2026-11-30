@@ -80,8 +80,9 @@ class TestOffByDefault:
         # 17 of phase 1; S2a: accept, hand-back, three comment routes and
         # GET and PATCH settings; S2b: the brief and the project panel; S3b:
         # the starter templates; S4a: the four voice routes; S4b: the four
-        # inbox routes and the two review routes.
-        assert len(TASK_ROUTES) == 37
+        # inbox routes and the two review routes; 012 S1: submit and
+        # send-back.
+        assert len(TASK_ROUTES) == 39
 
     @pytest.mark.parametrize(
         ("method", "path"), TASK_ROUTES, ids=[f"{m} {p}" for m, p in TASK_ROUTES]

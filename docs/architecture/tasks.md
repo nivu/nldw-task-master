@@ -129,7 +129,7 @@ export, dashboard or Today.
 
 Each phase is switched on per person (C6, TP-11):
 
-- `profiles.tasks_level` (0–4, null = the default) and the
+- `profiles.tasks_level` (0–5, null = the default; 5 is `012`'s outcomes) and the
   `app_settings` row `tasks_default_level` (starts `0`, set with
   `update_setting`). Level *n* switches on phases 1 to *n*
   (`domain/tasks/rollout.level_for`).
@@ -146,6 +146,39 @@ Each phase is switched on per person (C6, TP-11):
 
 CRM task behaviour never reads the level: the migration applied to everyone
 at once, and CRM tasks work for people with no phase switched on.
+
+## Outcomes and sign-off (spec 012, S1)
+
+Level 5 lets a person give a task they handed out an **outcome** (what done
+looks like, 1–500 characters) and up to five **criteria** (checks, 1–200
+characters each). Migration `077_task_outcomes.sql` adds `tasks.outcome`,
+`tasks.criteria text[]` and `tasks.submitted_at`, with checks: criteria need
+an outcome; `submitted_at` only on a Waiting task with an outcome; no outcome
+on a task with a workspace (a CRM task, `tasks_outcome_no_workspace`).
+
+- **Needs sign-off** is derived, never stored
+  (`domain/tasks/outcomes.needs_sign_off`): an outcome, a creator who is not
+  the assignee, and that creator's account still active.
+- **Submitted** is `status = waiting` plus `submitted_at`, waiting on the
+  creator. There is no fifth status. `POST /tasks/{id}/submit` (assignee) and
+  `POST /tasks/{id}/send-back` (creator) take a `note`, kept as a
+  `task_comments` row of kind `evidence` or `sent_back` in the same
+  `task_apply` call. **Approve** is Done by the creator.
+- **Done** on such a task is refused for anyone but the creator
+  (`outcomes.done_refusal`, called from `complete_task` and `update_task`).
+  Changing the status or Waiting on of a submitted task withdraws the
+  submission; reassigning or handing it back is refused.
+- Audit rows are labelled `task.submitted`, `task.approved` and
+  `task.sent_back` through the op's `action`; the approver is that row's
+  actor, so there is no `approved_by` column.
+- The three messages (`submitted`, `approved`, `sent_back`) are enqueued by
+  the service whatever the actor's level, through `tasks.send_notice`.
+- Setting or changing an outcome needs level 5 and the creator
+  (`outcomes.change_refusal`); removing one needs no level, so lowering a
+  person's level never strands a task. Submit and Send back work at level 1.
+- `TaskOut.sign_off` is `{needed, submitted_at, may: {set_outcome, submit,
+  approve, send_back}}`; `GET /tasks/{id}` adds `sign_off_notes`, so a
+  reader without phase 2 still sees the notes. 008's `may` is unchanged.
 
 ## Phases 2 to 4
 

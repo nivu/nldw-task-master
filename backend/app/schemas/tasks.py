@@ -89,6 +89,11 @@ class TaskPatch(BaseModel):
     # Phase 3 (FR-TASK-RRULE-01): an RRULE body of one of the four allowed
     # forms (domain/tasks/recurrence); null ends the series (FR-TASK-RRULE-04).
     recurrence: str | None = Field(default=None, max_length=200)
+    # 012 S1 (FR-AGT-OUT-01, -06): what will be true when the task is
+    # finished, and up to five checks; null removes them. Set by the task's
+    # requester only (domain/tasks/outcomes).
+    outcome: str | None = Field(default=None, max_length=500)
+    criteria: list[str] | None = Field(default=None, max_length=5)
     expect_updated_at: datetime | None = None
 
 
@@ -130,7 +135,8 @@ class LifeOsMapping(BaseModel):
 
 class TaskNoteIn(BaseModel):
     """Contracts §2 `POST /tasks/{id}/hand-back` — the note kept as a
-    `hand_back` comment (FR-TASK-DEL-03)."""
+    `hand_back` comment (FR-TASK-DEL-03). Also the note of 012's
+    `POST /tasks/{id}/submit` and `/send-back` (FR-AGT-REV-02, -05)."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     note: str = Field(min_length=1, max_length=2_000)

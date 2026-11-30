@@ -877,9 +877,9 @@ def update_setting(key: str, payload: SettingUpdate, admin: AdminDep) -> dict:
         value = sorted(set(value))
     if key == "tasks_default_level":
         # `008` FR-TASK-ROLL-01, TP-11: the phase of tasks switched on for
-        # everyone without their own level, 0 (off) to 4.
-        if isinstance(value, bool) or not str(value).strip().isdigit() or int(value) > 4:
-            raise ProblemDetail(422, "tasks_default_level must be a whole number from 0 to 4.")
+        # everyone without their own level, 0 (off) to 5 (`012` FR-AGT-ROLL-01).
+        if isinstance(value, bool) or not str(value).strip().isdigit() or int(value) > 5:
+            raise ProblemDetail(422, "tasks_default_level must be a whole number from 0 to 5.")
         value = int(value)
 
     row = db.update_setting(key, value, admin.id)

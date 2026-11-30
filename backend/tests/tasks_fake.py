@@ -49,6 +49,8 @@ from app.services.tasks import notices, store
 
 #: 049: the tables `task_apply` writes; the later ones arrive in 051-055.
 TASK_TABLES = ("tasks", "task_links", "task_import_runs", "task_comments", "inbox_items")
+#: 077 `task_notice_sends_event_check`.
+NOTICE_EVENTS = ("assigned", "completed", "handed_back", "submitted", "approved", "sent_back")
 
 
 def public_task_store_names() -> list[str]:
@@ -283,6 +285,8 @@ class FakeTaskStore:
         self, task_id: str, event: str, recipient_id: str, occurred_at: str
     ) -> str | None:
         """052 `task_notice_sends_once`: a new marker's id, else None."""
+        if event not in NOTICE_EVENTS:
+            raise CheckViolation(f"task_notice_sends violates event_check: {event}")
         key = (task_id, event, recipient_id, _at(occurred_at))
         for row in self.rows["task_notice_sends"].values():
             if (row["task_id"], row["event"], row["recipient_id"], _at(row["occurred_at"])) == key:
@@ -587,6 +591,14 @@ class FakeTaskStore:
             if table == "tasks":
                 self._parent_check(row)
                 self._lifeos_key_check(row)
+            if table == "task_comments" and row["kind"] not in (
+                "comment",
+                "hand_back",
+                "evidence",
+                "sent_back",
+            ):
+                # 077 `task_comments_kind_check`.
+                raise CheckViolation(f"task_comments violates task_comments_kind_check: {row}")
             if table == "task_comments":
                 # 052 `task_comments_workspace`.
                 task = self.rows["tasks"].get(row["task_id"]) or {}

@@ -314,6 +314,8 @@ def detail(actor: TaskActor, task_id: str) -> dict[str, Any]:
     out = present.present(me, [row], today=today)[0]
     out["subtasks"] = present.present(me, seen, today=today)
     out["history"] = history(actor, me, facts)
+    # 012 FR-AGT-REV-10: why it was submitted or sent back, at any phase.
+    out["sign_off_notes"] = service.sign_off_notes(me, row)
     return out
 
 

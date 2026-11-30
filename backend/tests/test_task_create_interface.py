@@ -312,6 +312,10 @@ class TestOnlyTheRule2Fields:
             "accepted_at",
             # Phase 3 (contracts §0.1).
             "recurrence",
+            # 012 S1 (012 contracts §1).
+            "outcome",
+            "criteria",
+            "sign_off",
         }
         assert (out["status_label"], out["bucket_label"], out["priority_label"]) == (
             "Open",

@@ -668,7 +668,7 @@ function UserTable({
                     }}
                   >
                     <option value="default">Default</option>
-                    {[0, 1, 2, 3, 4].map((level) => (
+                    {[0, 1, 2, 3, 4, 5].map((level) => (
                       <option key={level} value={level}>
                         {level === 0 ? "0 (off)" : level}
                       </option>

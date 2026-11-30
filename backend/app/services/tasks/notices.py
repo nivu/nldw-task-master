@@ -19,6 +19,10 @@ notice stays where it was, in `services/crm/notifications.py`.
   event) and sends only when the claim was new, so a retried job sends
   nothing twice. The text is built here, from the task as it is now.
 - Logs carry ids and outcomes only, never a title (NFR-TASK-04).
+
+Spec 012 S1 (FR-AGT-MSG-01, -02) adds `submitted` (to the requester),
+`approved` and `sent_back` (to the assignee). The task service enqueues them
+itself, whatever the actor's phase; `send` treats them as any other.
 """
 
 from __future__ import annotations
@@ -99,6 +103,18 @@ def _text(event: str, task: dict[str, Any]) -> tuple[str, str]:
         return f"{who} assigned you a task", f"“{title}”"
     if event == "completed":
         return f"{_name(task.get('updated_by'))} completed your task", f"“{title}”"
+    # 012 FR-AGT-MSG-01: the three sign-off steps, each by whoever wrote last.
+    if event == "submitted":
+        who = _name(task.get("updated_by"))
+        return (
+            f"{who} submitted your task for sign-off",
+            f"“{title}”\n\nTheir note is on the task.",
+        )
+    if event == "approved":
+        return f"{_name(task.get('updated_by'))} approved your task", f"“{title}”"
+    if event == "sent_back":
+        who = _name(task.get("updated_by"))
+        return f"{who} sent your task back", f"“{title}”\n\nTheir note is on the task."
     who = _name(task.get("assigned_by"))
     return f"{who} handed back your task", f"“{title}”\n\nTheir note is on the task."
 
