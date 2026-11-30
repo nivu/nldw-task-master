@@ -17,9 +17,9 @@ the owner settles spec §12.
 
 - [x] `cd backend && uv run pytest -q` passes (whole suite)
 - [x] `cd backend && uv run ruff check . && uv run ruff format --check .` pass
-- [ ] Database, holding the shared lock, from a fresh reset, in **one** shell
-      (**not run on 30 November 2026**: the local database would not start,
-      Docker's disk was full):
+- [x] Database, holding the shared lock, from a fresh reset, in **one** shell
+      (1 December 2026: 742 passed, 16 skipped; the 010 sweep's range was
+      narrowed to 071–074 so it stops treating 077 as 010's):
 
   ```bash
   LOCK="$(git rev-parse --git-common-dir)/db-test.lock"
@@ -31,8 +31,8 @@ the owner settles spec §12.
 
 - [x] `cd frontend && pnpm build && pnpm lint` pass
 - [x] `git diff --cached --name-only` does not contain `supabase/config.toml`
-- [ ] After a fresh reset: no profile has `tasks_level = 5` and
-      `tasks_default_level` is unchanged
+- [x] After a fresh reset: no profile has `tasks_level = 5` and
+      `tasks_default_level` is unchanged (0)
 
 ---
 
@@ -69,7 +69,7 @@ the owner settles spec §12.
 
 ## Not done in S1, on purpose
 
-- [ ] T040 Run the database gate above on a working local database (owner action 2)
+- [x] T040 Run the database gate above on a working local database (1 December 2026)
 - [ ] T041 `npx supabase db push` for 077, then deploy (owner action 3)
 - [ ] T042 The constitution amendment of FR-AGT-CHG-09 (needs the owner's agreement; S2)
 
