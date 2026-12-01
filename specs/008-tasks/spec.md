@@ -80,7 +80,7 @@ Three facts about the code shape every decision below:
 - A project-management tool: no boards, Gantt charts, time estimates, story points, or subtasks deeper than one level.
 - Measuring people. No productivity score, leaderboard, count of tasks per person on any team-facing page, or hours or cost on a task. **One existing exception stays**: the CRM dashboard's Activity panel (`007`, completed tasks per owner per week) keeps counting the workspace's CRM tasks as today. Tasks with no workspace (personal tasks and project tasks with no CRM link) never count there or anywhere else.
 - Sync with Google Sheets, ClickUp or Apple Notes. Apple Notes content is moved by hand or pasted into quick add.
-- AI in quick add or voice splitting. Quick add uses fixed rules (T7), and so does splitting a voice note into candidates (TP-22); the only outside service is speech-to-text in phase 4 (T10).
+- AI in quick add or voice splitting. Quick add uses fixed rules (T7), and so does splitting a voice note into candidates (TP-22); the only outside service is speech-to-text in phase 4 (T10). *Amended 1 December 2026 by `012` FR-AGT-CHG-07: quick add and voice splitting stay rule-based, but Claude reads the text of a task that has an outcome, or is getting one at its requester's request.*
 
 ---
 
@@ -284,7 +284,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 | FR-TASK-DATA-07 | The assignee MUST be an active account. On a CRM task (any task with a workspace, whatever its project link) they MUST be an active member of its workspace (as today, `007` FR-CRM-TASK-01), and a `crm_only` member MAY be assigned it. On a project task with no CRM link they MUST NOT be a `crm_only` account (422 "A CRM-only account cannot be given a project task.") (TP-03). On any other task they MAY be anyone with phase 1 switched on (FR-TASK-ROLL-04). |
 | FR-TASK-DATA-08 | Every open or waiting task MUST have a bucket. When none is given: Today if the due date is today or past, otherwise Later (source §4). |
 | FR-TASK-DATA-09 | Subtasks: a task MAY have a parent that has no parent itself. A parent's visibility does not extend to its children; each is checked on its own. Completing a parent does not complete its children. Setting a parent the caller cannot see MUST be answered 404. A parent the reader cannot see is shown as "a private task", with no id or title. |
-| FR-TASK-DATA-10 | Every change to a task or its links MUST be audited with actor, actor kind, channel and before and after values, through the same audit trigger as today, and MUST be made through the task write path, which sets the actor (TQ-02). |
+| FR-TASK-DATA-10 | Every change to a task or its links MUST be audited with actor, actor kind, channel and before and after values, through the same audit trigger as today, and MUST be made through the task write path, which sets the actor (TQ-02). *Amended 1 December 2026 by `012` FR-AGT-CHG-11: the channel is `web`, `mcp` or `slack` (a check-in answered from Slack), or none.* |
 | FR-TASK-DATA-11 | Deleting is soft. A deleted CRM task goes to the workspace Trash as today. A deleted task with no workspace can be restored by its creator from My Tasks; it is kept for 90 days, then removed by the daily purge job (TP-12). |
 | FR-TASK-DATA-12 | Source and source reference identify where a task came from. Life OS import keys (source Import, reference starting `lifeos:`) MUST be unique, so a re-run cannot duplicate (FR-TASK-IMP-05). The uniqueness covers only those keys; Twenty-imported tasks (no source reference) are outside it. |
 | FR-TASK-DATA-13 | Adding or removing a CRM link through the task routes or `task_*` tools MUST require the caller to be a Member or Admin of that record's workspace (`007` §3.3); a record in a workspace the caller does not belong to MUST be answered 404 (`007` FR-CRM-WS-02). A Viewer cannot turn a personal task into a CRM task. |
@@ -312,7 +312,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 | FR-TASK-LIST-02 | **Effective bucket** (TP-06). A task due today or earlier MUST show in Today whatever its stored bucket. Nothing is rewritten at night: there is no roll-over job. "Today" is the caller's date in their time zone (FR-TASK-CHG-06). |
 | FR-TASK-LIST-03 | An overdue task MUST show "N days overdue", computed when read, by the rule of the CRM's Task overdue flag (`007` FR-CRM-FLAG). |
 | FR-TASK-LIST-04 | Moving a task between sections is one drag or one tap and changes the bucket only. Changing the bucket never changes the due date. |
-| FR-TASK-LIST-05 | Completing a task is one tap; it can be undone (back to Open) from the done list. |
+| FR-TASK-LIST-05 | Completing a task is one tap; it can be undone (back to Open) from the done list. *Amended 1 December 2026 by `012` FR-AGT-CHG-02: a task that needs sign-off (`012` FR-AGT-REV-03) is submitted by its assignee and marked done by its requester.* |
 | FR-TASK-LIST-06 | A task opens in a side panel with every field, its links (each opening its record or project, if the caller may see it), its parent and subtasks, who can see it (FR-TASK-VIS-08), and the task's history, subject to FR-TASK-VIS-05 (TP-16). |
 | FR-TASK-LIST-07 | My Tasks MUST filter by tag, priority, link and text (TP-15). |
 | FR-TASK-LIST-08 | My Tasks is one page reachable from the TVA sidebar and from the CRM navigation, for staff and `crm_only` accounts alike (T6). It reads and writes only through `/api/proxy`. |
@@ -356,7 +356,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 
 | ID | Requirement |
 |---|---|
-| FR-TASK-ROLL-01 | Each phase MUST be switched on per person (C6), so the owner can switch it on for himself first, then the core team, then everyone. The switch is a cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (TP-11). |
+| FR-TASK-ROLL-01 | Each phase MUST be switched on per person (C6), so the owner can switch it on for himself first, then the core team, then everyone. The switch is a cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (TP-11). *Amended 1 December 2026 by `012` FR-AGT-CHG-01: the level runs 0–5; level 5 switches on outcomes and sign-off.* |
 | FR-TASK-ROLL-02 | Only a TVA admin MAY switch a phase on or off for a person, from the Admin People page and the existing `update_user` tool. Changes are audited. |
 | FR-TASK-ROLL-03 | The switch MUST be enforced in the backend: a task route or tool of a phase not switched on for the caller answers 403 "Tasks are not switched on for you yet." The web app hides what is not switched on. |
 | FR-TASK-ROLL-04 | Assigning a task with no workspace to someone without phase 1 switched on MUST be refused 422 "*Name* does not have My Tasks yet." |
@@ -373,11 +373,11 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 | FR-TASK-DEL-01 | Assigning a task to someone else MUST send them one message through the portal's existing channel (`notify.deliver`, Slack DM and email) (TQ-12). On a CRM task the existing in-app bell notice (`007` FR-CRM-NOTIF-01) is kept too. A person's own assignment to themselves sends nothing. |
 | FR-TASK-DEL-02 | A task assigned by someone else shows as **New** in the assignee's My Tasks until they accept it, comment on it, change it or complete it. |
 | FR-TASK-DEL-03 | The assignee MAY comment, complete, or **hand it back** with a note: the assignee becomes the creator again and the note is kept as a comment. |
-| FR-TASK-DEL-04 | Comments are short texts on a task (at most 2,000 characters), visible to whoever may see the task, audited, never edited, deletable by their author. |
-| FR-TASK-DEL-05 | The creator MUST be told, through the same channel, when someone else completes or hands back their task. |
+| FR-TASK-DEL-04 | Comments are short texts on a task (at most 2,000 characters), visible to whoever may see the task, audited, never edited, deletable by their author. *Amended 1 December 2026 by `012` FR-AGT-CHG-10: not a sign-off note (`012` FR-AGT-REV-11).* |
+| FR-TASK-DEL-05 | The creator MUST be told, through the same channel, when someone else completes or hands back their task. *Amended 1 December 2026 by `012` FR-AGT-CHG-03: on a task that needs sign-off the creator is told when it is submitted, and the assignee when it is approved or sent back.* |
 | FR-TASK-DEL-06 | Setting status Waiting MUST require Waiting on. The person named in Waiting on MUST be someone the caller may assign (as `@name` in FR-TASK-ADD-03), and gains no sight of the task (§3.1). A waiting task untouched for N days (default 5, each person may change it, 1–30) MUST appear in the creator's morning brief as "nudge?". |
 | FR-TASK-DEL-07 | Messages carry only ids in the job queue; the text is built when sent (as today's notification jobs). Each is sent once (a sent marker per task and event). |
-| FR-TASK-DEL-08 | The CRM's due and overdue reminders (automation 7) stay as they are, for CRM tasks only. No new reminder is sent for other tasks; the morning brief carries them. |
+| FR-TASK-DEL-08 | The CRM's due and overdue reminders (automation 7) stay as they are, for CRM tasks only. No new reminder is sent for other tasks; the morning brief carries them. *Amended 1 December 2026 by `012` FR-AGT-CHG-05: the task agent sends one daily message with check-ins and decisions, within `012` FR-AGT-FOL-04's limits.* |
 
 ### 6.2 Views — FR-TASK-VIEW *(phase 2)*
 
@@ -602,7 +602,7 @@ written on 18 October 2026.
 | **T4** | Privacy enforcement | Supabase RLS, RLS test | **Portal pattern**: RLS on, no policy, no browser grant; one backend visibility function for every route and tool; a test that no one else, admins included, can fetch a private task through any route or tool. | Changed: backend, not RLS |
 | **T5** | Shared visibility | Visible when linked to a shared record | **CRM-linked: every workspace member** (as today). **Project-linked: whoever can see the project.** | Made concrete |
 | **T6** | CRM-only people | Unstated | **They use My Tasks; no day-log suggestions.** | Added |
-| **T7** | Quick-add parsing | "Light parsing" | **Fixed rules, no AI; preview before save; asks on ambiguous dates.** | Made concrete |
+| **T7** | Quick-add parsing | "Light parsing" | **Fixed rules, no AI; preview before save; asks on ambiguous dates.** | Made concrete *Amended 1 December 2026 by `012` FR-AGT-CHG-07: quick add and voice splitting stay rule-based, but Claude reads the text of a task that has an outcome, or is getting one at its requester's request.* |
 | **T8** | Life OS import | Sheet import, dry run then real run | **Owner uploads a CSV export; dry run and real run as the CRM import; owners must already have accounts; unmatched owners reported.** | Transport fixed |
 | **T9** | Recurrence engine | rrule | **`python-dateutil` allowed** (phase 3). | Dependency approved |
 | **T10** | Voice | Groq whisper | **Groq key as a Railway secret; phase 4.** | Unchanged |
@@ -624,10 +624,10 @@ written on 18 October 2026.
 | **TP-05** | Old CRM status keys as input | Same results | `crm_create`, `crm_update`, `crm_list` and `GET /crm/tasks` also accept `todo` and `in_progress` as Open (FR-TASK-CHG-10). | Owner accepted 18 Oct 2026 |
 | **TP-06** | Moving tasks to Today | Nightly job in the owner's zone | No nightly job: a task due today or earlier shows in Today when read; no row is rewritten (FR-TASK-LIST-02). | Owner accepted 18 Oct 2026 |
 | **TP-07** | Tasks of a deal closed Lost | Unstated | Set to Cancelled, not Done, so they stop counting in Dashboard Activity and never become day-log suggestions. Amends `007` FR-CRM-PIPE-09 and automation 9 (FR-TASK-CHG-04). | Owner accepted 18 Oct 2026 |
-| **TP-08** | Morning brief and weekly review delivery | A brief "Claude can deliver" | A page and a tool only; no new pushed message (FR-TASK-BRIEF-03, FR-TASK-REVIEW-01). | Owner accepted 18 Oct 2026 |
+| **TP-08** | Morning brief and weekly review delivery | A brief "Claude can deliver" | A page and a tool only; no new pushed message (FR-TASK-BRIEF-03, FR-TASK-REVIEW-01). | Owner accepted 18 Oct 2026 *Amended 1 December 2026 by `012` FR-AGT-CHG-05: the task agent sends one daily message with check-ins and decisions; the brief and the weekly review are still not pushed.* |
 | **TP-09** | Accepted and ignored suggestions | Unstated | Nothing stored: a suggestion whose title is already in a note that day shows as added; ignore lasts for the screen only (FR-TASK-LOG-05). | Owner accepted 18 Oct 2026 |
 | **TP-10** | Who runs the Life OS import | The owner | Only the owner (`profiles.is_owner`); web-only, with no tool (FR-TASK-IMP-01, FR-TASK-CHG-03). | Owner accepted 18 Oct 2026 |
-| **TP-11** | Form of the per-person switch | Feature flag | A cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (FR-TASK-ROLL-01). | Owner accepted 18 Oct 2026 |
+| **TP-11** | Form of the per-person switch | Feature flag | A cumulative level 0–4 (level *n* switches on phases 1 to *n*), with a global default that starts at 0 and is set through `update_setting` (FR-TASK-ROLL-01). | Owner accepted 18 Oct 2026 *Amended 1 December 2026 by `012` FR-AGT-CHG-01: 0–5.* |
 | **TP-12** | Keeping deleted tasks with no workspace | Unstated | Kept 90 days, then removed by the daily purge job (FR-TASK-DATA-11). | Owner accepted 18 Oct 2026 |
 | **TP-13** | Project links per task | Unstated (T3 allows several links) | At most one TVA project per task (Links field, FR-TASK-LOG-01/-04). | Owner accepted 18 Oct 2026 |
 | **TP-14** | Tag limits | Free tags | At most 40 characters each, at most 10 per task (Tags field). | Owner accepted 18 Oct 2026 |
@@ -638,7 +638,7 @@ written on 18 October 2026.
 | **TP-19** | Imported tasks and the day log | Unstated | Never day-log suggestions (done rows without a date get the import time, which would otherwise surface them on import day) (FR-TASK-IMP-06, FR-TASK-LOG-01). | Owner accepted 18 Oct 2026 |
 | **TP-20** | Note visibility on Log a day | Unstated | Log a day warns that a note is visible to the person's lead, managers and admins (FR-TASK-LOG-06). | Owner accepted 18 Oct 2026 |
 | **TP-21** | Speed targets | "Within seconds" | My Tasks loads in under 1 second for a person with 5,000 visible tasks; quick add saves in under 1 second (NFR-TASK-01). | Owner accepted 18 Oct 2026 |
-| **TP-22** | Splitting a voice note | "Splits it into candidate tasks and inbox items" | Fixed rules, not AI: sentences and "and" / "also" joins; a candidate starting "idea", "read" or containing a link is an inbox item (FR-TASK-VOICE-03, phase 4). | Owner accepted 18 Oct 2026 |
+| **TP-22** | Splitting a voice note | "Splits it into candidate tasks and inbox items" | Fixed rules, not AI: sentences and "and" / "also" joins; a candidate starting "idea", "read" or containing a link is an inbox item (FR-TASK-VOICE-03, phase 4). | Owner accepted 18 Oct 2026 *Amended 1 December 2026 by `012` FR-AGT-CHG-07: quick add and voice splitting stay rule-based, but Claude reads the text of a task that has an outcome, or is getting one at its requester's request.* |
 
 ---
 

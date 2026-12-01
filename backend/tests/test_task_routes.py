@@ -80,8 +80,10 @@ class TestOffByDefault:
         # 17 of phase 1; S2a: accept, hand-back, three comment routes and
         # GET and PATCH settings; S2b: the brief and the project panel; S3b:
         # the starter templates; S4a: the four voice routes; S4b: the four
-        # inbox routes and the two review routes.
-        assert len(TASK_ROUTES) == 37
+        # inbox routes and the two review routes; 012 S1: submit and
+        # send-back; 012 S2: check-in; 012 S3: the two draft routes; 012 S4:
+        # the four goal routes.
+        assert len(TASK_ROUTES) == 46
 
     @pytest.mark.parametrize(
         ("method", "path"), TASK_ROUTES, ids=[f"{m} {p}" for m, p in TASK_ROUTES]
@@ -94,7 +96,7 @@ class TestOffByDefault:
     def test_level_0_from_me(self, world):
         r = world.http.get("/api/v1/me", headers=as_(ID["off"]))
         assert r.status_code == 200, r.text
-        assert r.json()["tasks"] == {"level": 0}
+        assert r.json()["tasks"] == {"level": 0, "goals": False}
 
     def test_crm_tasks_still_work_for_them(self, world):
         world.fake.add_member(world.labs, ID["off"], "member")

@@ -146,10 +146,107 @@ it has not been switched on for you.
 - When someone else completes or hands back a task you made, you are told
   once. You are never told about something you did yourself.
 - **Comments** on a task are read by everyone who can see the task, and only
-  their author can delete one.
+  their author can delete one (a sign-off note cannot be deleted).
 - **Waiting** names who or what you are waiting on. A person you name must be
   someone you could give the task to, and naming them does not show them the
   task.
+
+## Outcomes and sign-off
+
+If outcomes are switched on for you, a task you give someone can say **what
+done looks like**, with up to five checks. Open the task and choose **Add an
+outcome**.
+
+- The person doing it sees the outcome and a **Submit** button in place of
+  the Done box. Submitting asks for a short note: what they did and where to
+  see it. You are told once.
+- You then **Approve** it (it is done, and they are told) or **Send back**
+  with what is missing (it goes back to them, and they are told).
+- The notes stay on the task, so anyone who can see it can see how it was
+  signed off. A submission or send-back note cannot be deleted.
+- CRM tasks cannot have an outcome yet.
+
+## Claude's help with outcomes
+
+When Claude is switched on for tasks, it can help with outcomes on tasks
+you give someone. It never helps with a task you keep for yourself, or a
+CRM task.
+
+- **Draft with Claude.** While you add or change an outcome, press **Draft
+  with Claude**. After a few seconds Claude fills in what done could look
+  like and up to five checks, from the task's title and notes. Nothing is
+  saved: change what you like, then **Save**, or **Cancel**.
+- **Claude's reading.** When someone submits a task with an outcome, Claude
+  reads their note against each check and says, for each one, **Met**,
+  **Not met** or **Cannot tell**, with a short reason. Everyone who can see
+  the task sees the reading. It is only advice: you decide whether to
+  approve it or send it back.
+- **The monthly budget.** Claude's help on tasks has its own monthly
+  spending limit. Once it is used up, you see "This month's tasks AI budget
+  is spent; sign-off works without it." Outcomes, submitting and sign-off
+  all keep working; only Claude's help stops until next month.
+
+## The task agent's daily message
+
+When the task agent is switched on, it follows up tasks that have an
+outcome and need sign-off. At most once a working day, between 10:00 and
+17:00 your time, it sends you one message: on Slack if you have it, else by
+email. It never sends on a weekend, a holiday or a day you are on leave.
+
+- **If you are doing the task**, it checks in when the task is overdue, due
+  by your next working day, or has not changed for three working days. Answer
+  with one of three buttons, in Slack or on the task in the portal:
+  - **On track**: nothing else to say.
+  - **Blocked**: say what is in the way.
+  - **Need more time**: pick the date you need (within 90 days), and add a
+    note if you like.
+
+  Your answer is kept on the task as a check-in comment. The task itself does
+  not change: to move the due date, change it on the task. After two check-ins
+  with no answer, or while your new date is still ahead, it stops asking until
+  the task changes.
+- **If you asked for the task**, the same message lists what waits on you:
+  tasks waiting for your sign-off, and tasks reported blocked, asking for more
+  time, or with no answer to two check-ins. Each answer is reported to you once.
+
+Every link opens the task in the portal. If nothing needs saying, no message
+is sent.
+
+**Agent follows up.** On a task you asked for, the Outcome block has an
+**Agent follows up** box, on by default. Untick it to stop check-ins and
+reminders about that task. Only the person who asked for the task can change
+it. The person doing it sees "The task agent may check in on this task."
+
+## When the task agent approves for you
+
+When the task agent's approvals are switched on, it can also sign off some
+tasks for you, and it helps you plan.
+
+- **Routine tasks.** On a task you gave someone, with an outcome, the
+  Outcome block has a **Routine** box: "the task agent approves it when
+  Claude reads every check as met". Tick it, and when the task is submitted
+  and Claude reads every check as **Met**, the task agent marks it done for
+  you. Anything **Not met** or **Cannot tell** waits for you, as before.
+  Claude reads only the note the person doing the task wrote, so tick it only
+  for work where their own account is enough. Only you can change it, and
+  removing the outcome turns it off. A repeating task's next one stays
+  routine.
+- **You are told.** The person doing it gets "The task agent approved your
+  task". You see it in your next daily message, under **Approved by the
+  agent**. In the task's history the approval shows as **Task agent**. If
+  you disagree, **Undo** opens the task again.
+- **Last week.** On your first working day of the week, your daily message
+  also lists, by title, what was approved last week, what is waiting for
+  your sign-off, and what was reported blocked last week. Tasks you keep for
+  yourself are never listed. If all three are empty, it says nothing.
+- **Plan a goal.** My Tasks has a **Plan a goal** view. Type what you want
+  to be true (up to 1,000 characters) and press **Propose tasks**. Claude
+  proposes up to eight tasks, each with an outcome, up to five checks and a
+  suggested person from those you can give tasks to; only their names are
+  sent to Claude. **Confirm** one to create it, **Edit** it first (title,
+  outcome, checks, person, due date), or **Drop** it. Nothing is created
+  until you confirm, and the goal is cleared once every proposal is
+  handled. One goal at a time: while one is being read, wait a minute.
 
 ## Waiting on, Assigned by me and the brief
 
@@ -296,6 +393,8 @@ your list:
 | `task_add` | adds a task, with notes, bucket, due date, priority, tags, an assignee by name or email, links and a parent |
 | `task_update` | changes a task's fields |
 | `task_complete` | marks a task done |
+| `task_submit` | submits a task with an outcome for sign-off, with a note of what you did |
+| `task_send_back` | sends a task waiting for your sign-off back, with what is missing |
 | `task_brief` | your morning brief, the same as the Brief view |
 | `inbox_add` | adds an idea, link or note to your own inbox (fourth stage) |
 

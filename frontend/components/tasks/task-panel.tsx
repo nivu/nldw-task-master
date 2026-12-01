@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { CheckIn } from "@/components/tasks/check-in";
 import { LinkPicker, type PickedLink } from "@/components/tasks/link-picker";
 import { PersonPicker } from "@/components/tasks/person-picker";
 import { FOCUS_CLASS, SELECT_CLASS } from "@/components/tasks/task-row";
@@ -21,17 +22,24 @@ import type {
   TaskPerson,
   TaskPriority,
   TaskStatus,
+  TaskVerdict,
 } from "@/lib/api/task-types";
 import { errorMessage } from "@/lib/api/portal";
 import {
   acceptTask,
   addTaskComment,
+  answerCheckin,
   addTaskLink,
+  completeTask,
   deleteTaskComment,
+  draftOutcome,
+  getDraft,
   getTask,
   getTaskComments,
   handBackTask,
   removeTaskLink,
+  sendBackTask,
+  submitTask,
   updateTask,
 } from "@/lib/api/tasks";
 import { OBJECT_PATH } from "@/lib/crm/view-fields";
@@ -67,7 +75,32 @@ import { cn } from "@/lib/utils";
  * from daily, weekly on chosen days, monthly on a day or yearly (on the due
  * date's day), saved as an RRULE body; a recurring task needs a due date,
  * and Does not repeat ends the series.
+ *
+ * Spec 012 S1 (FR-AGT-OUT-01, -02, FR-AGT-REV-01 to -05): the Outcome
+ * block, shown when the task has an outcome or the reader may set one. The
+ * requester writes what done looks like and up to five checks; the assignee
+ * submits with a note; the requester approves (marks it done) or sends it
+ * back with what is missing. What the reader may do follows `sign_off.may`.
+ *
+ * Spec 012 S2 (FR-AGT-FOL-10, -11): the task agent's check-in, answered here
+ * by the person it was asked of; and "Agent follows up", which the
+ * requester turns on or off in the Outcome block.
+ *
+ * Spec 012 S3 (FR-AGT-AI-01, -02, -06): "Draft with Claude" fills the
+ * outcome and checks being edited (nothing is saved until Save), and
+ * Claude's reading of a submission's evidence, one line per check, which the
+ * requester weighs before deciding.
+ *
+ * Spec 012 S4 (FR-AGT-AUTO-04, -05): "Routine", which the requester turns on
+ * for a task with an outcome so the task agent approves it when Claude reads
+ * every check as met; the agent's approvals show as "Task agent" in history.
  */
+
+const MAX_CRITERIA = 5;
+const DRAFT_POLL_MS = 2_000;
+const DRAFT_POLL_FOR_MS = 90_000;
+const READING_POLL_MS = 5_000;
+const READING_POLL_FOR_MS = 120_000;
 
 const STATUSES: TaskStatus[] = ["open", "waiting", "done", "cancelled"];
 
@@ -194,6 +227,374 @@ function Repeats({
         Save
       </Button>
     </Field>
+  );
+}
+
+type NoteFor = "submit" | "send_back" | null;
+
+function Reading({ verdict }: { verdict: TaskVerdict }) {
+  return (
+    <section aria-labelledby="task-reading" className="space-y-2 rounded-md bg-muted/50 p-2">
+      <h4 id="task-reading" className="text-sm font-medium">
+        Claude&apos;s reading
+      </h4>
+      {verdict.status === "queued" && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Claude is reading the evidence…
+        </p>
+      )}
+      {verdict.status === "done" && (
+        <>
+          <ul className="space-y-1 text-sm">
+            {verdict.results.map((r, i) => (
+              <li key={i}>
+                <p>{r.criterion}</p>
+                <p className="text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">{r.label}</span> · {r.reason}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            Read by {verdict.model}, {verdict.generated_at ? new Date(verdict.generated_at).toLocaleString() : ""}. You
+            decide.
+          </p>
+        </>
+      )}
+      {verdict.error && <p className="text-xs text-muted-foreground">{verdict.error}</p>}
+    </section>
+  );
+}
+
+function Outcome({
+  task,
+  saving,
+  onSave,
+  onSubmit,
+  onApprove,
+  onSendBack,
+  onFresh,
+}: {
+  task: TaskDetail;
+  saving: boolean;
+  onSave: (changes: TaskPatch) => void;
+  onSubmit: (note: string) => void;
+  onApprove: () => void;
+  onSendBack: (note: string) => void;
+  onFresh: (task: TaskDetail) => void;
+}) {
+  const may = task.sign_off.may;
+  const [editing, setEditing] = useState(false);
+  const [outcome, setOutcome] = useState(task.outcome ?? "");
+  const [criteria, setCriteria] = useState<string[]>(task.criteria);
+  const [noteFor, setNoteFor] = useState<NoteFor>(null);
+  const [note, setNote] = useState("");
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const reading = task.verdict?.status === "queued";
+
+  // Spec 012 FR-AGT-AI-01: ask for the draft every 2 s, at most 90 s (S3-R1).
+  useEffect(() => {
+    if (!draftId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    async function poll() {
+      try {
+        const out = await getDraft(task.id, draftId as string);
+        if (cancelled) return;
+        if (out.status === "queued") {
+          if (Date.now() - started >= DRAFT_POLL_FOR_MS) {
+            setDrafting(false);
+            setDraftError("Claude is taking longer than expected. Try again in a minute.");
+            return;
+          }
+          timer = setTimeout(poll, DRAFT_POLL_MS);
+          return;
+        }
+        setDrafting(false);
+        if (out.status === "done") {
+          setOutcome(out.outcome ?? "");
+          setCriteria(out.criteria);
+        } else {
+          setDraftError(out.error);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setDrafting(false);
+        setDraftError(errorMessage(err));
+      }
+    }
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [draftId, task.id]);
+
+  // Spec 012 FR-AGT-AI-02: while Claude reads the evidence, refetch the task
+  // every 5 s, at most 2 minutes.
+  useEffect(() => {
+    if (!reading) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    async function poll() {
+      try {
+        const out = await getTask(task.id);
+        if (cancelled) return;
+        if (out.verdict?.status === "queued") {
+          if (Date.now() - started < READING_POLL_FOR_MS) timer = setTimeout(poll, READING_POLL_MS);
+          return;
+        }
+        onFresh(out);
+      } catch {
+        // The reading stays as it is; the task opens fresh next time.
+      }
+    }
+    timer = setTimeout(poll, READING_POLL_MS);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [reading, task.id, onFresh]);
+
+  async function draft() {
+    setDraftError(null);
+    setDraftId(null);
+    setDrafting(true);
+    try {
+      setDraftId((await draftOutcome(task.id)).draft_id);
+    } catch (err) {
+      setDrafting(false);
+      setDraftError(errorMessage(err));
+    }
+  }
+
+  function startEditing() {
+    setOutcome(task.outcome ?? "");
+    setCriteria(task.criteria);
+    setEditing(true);
+  }
+
+  function saveOutcome() {
+    const text = outcome.trim();
+    const checks = criteria.map((c) => c.trim()).filter(Boolean);
+    onSave(text ? { outcome: text, criteria: checks } : { outcome: null, criteria: [] });
+    setEditing(false);
+  }
+
+  function sendNote() {
+    if (noteFor === "submit") onSubmit(note.trim());
+    if (noteFor === "send_back") onSendBack(note.trim());
+    setNoteFor(null);
+    setNote("");
+  }
+
+  const submitted = task.sign_off.submitted_at;
+  const requester = task.created_by.name ?? "the person who asked for it";
+
+  return (
+    <section aria-labelledby="task-outcome" className="space-y-2 rounded-md border p-3">
+      <h3 id="task-outcome" className="text-sm font-medium">
+        Outcome
+      </h3>
+
+      {!editing && (
+        <>
+          {task.outcome ? (
+            <p className="whitespace-pre-wrap text-sm">{task.outcome}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">No outcome. Say what done looks like.</p>
+          )}
+          {task.criteria.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-5 text-sm">
+              {task.criteria.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          )}
+          {task.sign_off.needed && (
+            <p className="text-xs text-muted-foreground">
+              {submitted
+                ? `Submitted ${new Date(submitted).toLocaleString()}; waiting for ${requester} to sign it off.`
+                : `${requester} signs this off when it is finished.`}
+            </p>
+          )}
+          {task.sign_off.may.set_follow && (
+            <div className="flex items-start gap-3">
+              <input
+                id="task-follow"
+                type="checkbox"
+                className="mt-1 size-4"
+                checked={task.sign_off.follow}
+                disabled={saving}
+                onChange={(e) => onSave({ follow: e.target.checked })}
+              />
+              <label htmlFor="task-follow" className="text-sm">
+                Agent follows up
+              </label>
+            </div>
+          )}
+          {task.sign_off.following && !task.sign_off.may.set_follow && (
+            <p className="text-xs text-muted-foreground">The task agent may check in on this task.</p>
+          )}
+          {task.sign_off.may.set_routine && (
+            <div className="flex items-start gap-3">
+              <input
+                id="task-routine"
+                type="checkbox"
+                className="mt-1 size-4"
+                checked={task.sign_off.routine}
+                disabled={saving}
+                onChange={(e) => onSave({ routine: e.target.checked })}
+              />
+              <label htmlFor="task-routine" className="text-sm">
+                Routine: the task agent approves it when Claude reads every check as met
+              </label>
+            </div>
+          )}
+          {task.sign_off.routine && !task.sign_off.may.set_routine && (
+            <p className="text-xs text-muted-foreground">
+              Routine: the task agent approves it when Claude reads every check as met
+            </p>
+          )}
+          {may.set_outcome && (
+            <Button size="sm" variant="outline" disabled={saving} onClick={startEditing}>
+              {task.outcome ? "Change the outcome" : "Add an outcome"}
+            </Button>
+          )}
+        </>
+      )}
+
+      {editing && (
+        <div className="space-y-2">
+          {may.draft && (
+            <Button size="sm" variant="outline" disabled={saving || drafting} onClick={draft}>
+              Draft with Claude
+            </Button>
+          )}
+          {drafting && (
+            <p role="status" className="text-xs text-muted-foreground">
+              Claude is drafting…
+            </p>
+          )}
+          {draftError && (
+            <p role="alert" className="text-xs text-destructive">
+              {draftError}
+            </p>
+          )}
+          <Field label="What done looks like" htmlFor="task-outcome-text">
+            <Textarea
+              id="task-outcome-text"
+              rows={2}
+              maxLength={500}
+              value={outcome}
+              onChange={(e) => setOutcome(e.target.value)}
+            />
+          </Field>
+          <Field label={`Checks (up to ${MAX_CRITERIA})`}>
+            <ul className="space-y-1">
+              {criteria.map((c, i) => (
+                <li key={i} className="flex gap-2">
+                  <Input
+                    aria-label={`Check ${i + 1}`}
+                    maxLength={200}
+                    value={c}
+                    onChange={(e) => setCriteria((now) => now.map((x, j) => (j === i ? e.target.value : x)))}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Remove check ${i + 1}`}
+                    onClick={() => setCriteria((now) => now.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {criteria.length < MAX_CRITERIA && (
+              <Button size="sm" variant="ghost" onClick={() => setCriteria((now) => [...now, ""])}>
+                Add a check
+              </Button>
+            )}
+          </Field>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={saving || (!outcome.trim() && criteria.some((c) => c.trim()))} onClick={saveOutcome}>
+              Save
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!editing && noteFor === null && (may.submit || may.approve || may.send_back) && (
+        <div className="flex flex-wrap gap-2">
+          {may.submit && (
+            <Button size="sm" disabled={saving} onClick={() => setNoteFor("submit")}>
+              Submit for sign-off
+            </Button>
+          )}
+          {may.approve && (
+            <Button size="sm" disabled={saving} onClick={onApprove}>
+              Approve
+            </Button>
+          )}
+          {may.send_back && (
+            <Button size="sm" variant="outline" disabled={saving} onClick={() => setNoteFor("send_back")}>
+              Send back
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!editing &&
+        task.verdict &&
+        (task.verdict.status === "queued" || task.verdict.status === "done" || task.verdict.error) && (
+          <Reading verdict={task.verdict} />
+        )}
+
+      {noteFor && (
+        <Field
+          label={noteFor === "submit" ? "What you did, and where to see it" : "What is missing"}
+          htmlFor="task-sign-off-note"
+        >
+          <Textarea
+            id="task-sign-off-note"
+            rows={3}
+            maxLength={2000}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="flex gap-2">
+            <Button size="sm" disabled={!note.trim() || saving} onClick={sendNote}>
+              {noteFor === "submit" ? "Submit" : "Send back"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setNoteFor(null)}>
+              Cancel
+            </Button>
+          </div>
+        </Field>
+      )}
+
+      {task.sign_off_notes.length > 0 && (
+        <ol className="space-y-2 text-sm">
+          {task.sign_off_notes.map((n) => (
+            <li key={n.id} className="rounded-md bg-muted/50 p-2">
+              <p className="text-xs text-muted-foreground">
+                {n.author.name ?? "Someone"} · {new Date(n.created_at).toLocaleString()} ·{" "}
+                {n.kind === "evidence" ? "submitted it" : n.kind === "checkin" ? "Check-in" : "sent it back"}
+              </p>
+              <p className="whitespace-pre-wrap">{n.body}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }
 
@@ -425,6 +826,28 @@ export function TaskPanel({
                     </Button>
                   </div>
                 </Field>
+              )}
+
+              {task.checkin && (
+                <CheckIn
+                  key={`checkin-${task.checkin.id}`}
+                  checkin={task.checkin}
+                  saving={saving}
+                  onAnswer={(a) => settle(() => answerCheckin(task.id, a))}
+                />
+              )}
+
+              {(task.outcome || task.sign_off.may.set_outcome) && (
+                <Outcome
+                  key={`outcome-${task.updated_at}`}
+                  task={task}
+                  saving={saving}
+                  onSave={save}
+                  onSubmit={(n) => settle(() => submitTask(task.id, n))}
+                  onApprove={() => settle(() => completeTask(task.id))}
+                  onSendBack={(n) => settle(() => sendBackTask(task.id, n))}
+                  onFresh={setTask}
+                />
               )}
 
               <Field label="Title" htmlFor="task-title">
@@ -805,6 +1228,9 @@ export function TaskPanel({
                           <p className="text-xs text-muted-foreground">
                             {c.author.name ?? "Someone"} · {new Date(c.created_at).toLocaleString()}
                             {c.kind === "hand_back" && " · handed it back"}
+                            {c.kind === "evidence" && " · submitted it"}
+                            {c.kind === "sent_back" && " · sent it back"}
+                            {c.kind === "checkin" && " · Check-in"}
                           </p>
                           <p className="whitespace-pre-wrap">{c.body}</p>
                           {c.may_delete && (
@@ -848,7 +1274,8 @@ export function TaskPanel({
                     {task.history.map((entry, i) => (
                       <li key={`${entry.at}-${i}`}>
                         <span className="text-muted-foreground">
-                          {new Date(entry.at).toLocaleString()} · {entry.actor_name ?? "The system"} ·{" "}
+                          {new Date(entry.at).toLocaleString()} ·{" "}
+                          {entry.actor_kind === "agent" ? "Task agent" : (entry.actor_name ?? "The system")} ·{" "}
                         </span>
                         {entry.action}
                         {entry.changes.map((c) => (

@@ -22,13 +22,32 @@ with My Tasks switched on (uuid ids, keyed by `ID`), a Labs deal and
 an Academy company made through the CRM routes, and TVA projects, at a fixed
 clock (Tuesday 20 October 2026, noon IST). Its delegation messages (S2a) are
 sent at once, through the real `notices.send`, and kept in `messages`.
+
+Spec 012 S2 adds 078: the agent's day records and check-ins (`task_agent_sends`,
+`task_followups`) with their checks, `task_agent_claim` and the answer
+functions; the switches (`agent_switches`, off unless a test turns them on,
+so no test reads `app_settings`); and, in `TaskWorld`, the days a person is
+away (`away`), read by the job through `holidays.holidays_by_person` and
+`timesheets.leave_days_for`.
+
+Spec 012 S3 adds 079: the tasks budget's usage log (`task_ai_usage`, with its
+checks, and `task_ai_spend`), drafts (one queued per task and requester) and
+readings (one per submission), each with its checks; rows are stamped by
+`ai_jobs._now`, which tests fix.
+
+Spec 012 S4 adds 080: the actor kind `agent`, confined as 080's `task_apply`
+confines it (an approval's columns, the series' next occurrence, links to a
+`$ref:` task); `tasks.routine` and its check; a reading's `approved_at` and
+`told_send_id`; and goals (one queued per person) with `task_goal_mark` and
+`task_goal_finish`.
 """
 
 from __future__ import annotations
 
 import inspect
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 
 from crm_fake import (
@@ -43,12 +62,39 @@ from crm_fake import (
     touched_tasks,
 )
 
-from app.domain.tasks import service
-from app.services import notify
-from app.services.tasks import notices, store
+from app.domain.tasks import ai_rules, outcomes, service
+from app.services import holidays, notify, timesheets
+from app.services.tasks import agent as agent_jobs
+from app.services.tasks import ai_jobs, notices, store
 
 #: 049: the tables `task_apply` writes; the later ones arrive in 051-055.
 TASK_TABLES = ("tasks", "task_links", "task_import_runs", "task_comments", "inbox_items")
+#: 077 `task_notice_sends_event_check`.
+NOTICE_EVENTS = ("assigned", "completed", "handed_back", "submitted", "approved", "sent_back")
+#: 078 `task_comments_kind_check`.
+COMMENT_KINDS = ("comment", "hand_back", "evidence", "sent_back", "checkin")
+#: 078 `task_followups` checks.
+FOLLOWUP_RULES = ("overdue", "due_soon", "untouched")
+FOLLOWUP_ANSWERS = ("on_track", "blocked", "more_time")
+#: 079 `task_ai_usage` checks (`ai_rules.JOBS` mirrors the jobs).
+AI_JOBS = ("task_draft", "task_verdict", "task_goal")
+AI_OUTCOMES = ("ok", "invalid_output", "failed", "timed_out")
+#: 079 `task_drafts` and `task_verdicts` status checks.
+AI_STATUSES = ("queued", "done", "failed", "skipped")
+#: 080 `task_apply`: the columns an `agent` approval may write.
+AGENT_APPROVAL_COLUMNS = frozenset(
+    {
+        "status",
+        "completed_at",
+        "submitted_at",
+        "accepted_at",
+        "waiting_on_id",
+        "waiting_on_text",
+        "recurrence_spawned",
+    }
+)
+#: 080 `task_goals` status check.
+GOAL_STATUSES = ("queued", "ready", "closed", "failed", "skipped")
 
 
 def public_task_store_names() -> list[str]:
@@ -80,6 +126,17 @@ class FakeTaskStore:
         self.rows.setdefault("task_notice_sends", {})
         # 055: the inbox (audited).
         self.rows.setdefault("inbox_items", {})
+        # 078: the agent's records (logs).
+        self.rows.setdefault("task_agent_sends", {})
+        self.rows.setdefault("task_followups", {})
+        # 079: Claude on tasks (a log and two work tables).
+        self.rows.setdefault("task_ai_usage", {})
+        self.rows.setdefault("task_drafts", {})
+        self.rows.setdefault("task_verdicts", {})
+        # 080: goals (a work table).
+        self.rows.setdefault("task_goals", {})
+        # D15: the switches, off unless a test turns them on.
+        self.agent_switches = outcomes.OFF
 
     @property
     def rows(self) -> dict[str, dict[str, dict[str, Any]]]:
@@ -283,6 +340,8 @@ class FakeTaskStore:
         self, task_id: str, event: str, recipient_id: str, occurred_at: str
     ) -> str | None:
         """052 `task_notice_sends_once`: a new marker's id, else None."""
+        if event not in NOTICE_EVENTS:
+            raise CheckViolation(f"task_notice_sends violates event_check: {event}")
         key = (task_id, event, recipient_id, _at(occurred_at))
         for row in self.rows["task_notice_sends"].values():
             if (row["task_id"], row["event"], row["recipient_id"], _at(row["occurred_at"])) == key:
@@ -414,13 +473,477 @@ class FakeTaskStore:
     def default_level(self) -> int:
         return self.default
 
+    def switches(self) -> outcomes.Switches:
+        return self.agent_switches
+
+    # -- the agent's records (078) -------------------------------------------
+
+    def _with_sent(self, row: dict[str, Any]) -> dict[str, Any]:
+        send = self.rows["task_agent_sends"].get(row["send_id"]) or {}
+        return {**row, "sent": send.get("sent_at") is not None}
+
+    def followed_tasks(self) -> list[dict[str, Any]]:
+        rows = [
+            dict(t)
+            for t in self.rows["tasks"].values()
+            if t.get("workspace_id") is None
+            and not t.get("deleted_at")
+            and t.get("outcome") is not None
+            and t["status"] in ("open", "waiting")
+            and t.get("follow") is True
+            and t.get("created_by") != t.get("assignee_id")
+        ]
+        return sorted(rows, key=lambda r: r["id"])
+
+    def followups_for(self, task_ids: list[str]) -> list[dict[str, Any]]:
+        rows = [
+            self._with_sent(f)
+            for f in self.rows["task_followups"].values()
+            if f["task_id"] in task_ids
+        ]
+        rows.sort(key=lambda r: r["id"])
+        rows.sort(key=lambda r: _at(r["asked_at"]), reverse=True)
+        return rows
+
+    def get_followup(self, followup_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_followups"].get(followup_id)
+        return self._with_sent(row) if row else None
+
+    def open_followup(self, task_id: str, person_id: str) -> dict[str, Any] | None:
+        rows = [
+            f
+            for f in self.followups_for([task_id])
+            if f["person_id"] == person_id and f["answer"] is None and f["sent"]
+        ]
+        return rows[0] if rows else None
+
+    def get_agent_send(self, send_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_agent_sends"].get(send_id)
+        return dict(row) if row else None
+
+    def claim_agent_send(
+        self,
+        person_id: str,
+        local_date: str,
+        followups: list[dict[str, Any]],
+        told: dict[str, list[str]],
+    ) -> dict[str, Any] | None:
+        """078 `task_agent_claim`: `task_agent_sends_once`, one check-in per
+        element, `told_send_id` set where it is null; all or nothing."""
+        sends = self.rows["task_agent_sends"]
+        if any(
+            r["person_id"] == person_id and r["local_date"] == local_date for r in sends.values()
+        ):
+            return None
+        now = agent_jobs._now().isoformat()
+        send = {
+            "id": str(uuid.uuid4()),
+            "person_id": person_id,
+            "local_date": local_date,
+            "claimed_at": now,
+            "sent_at": None,
+            "channel": None,
+            "slack_user_id": None,
+        }
+        added = []
+        for f in followups:
+            if f["rule"] not in FOLLOWUP_RULES:
+                raise CheckViolation(f"task_followups violates rule_check: {f}")
+            if f["task_id"] not in self.rows["tasks"]:
+                raise _refuse("23503", "violates foreign key constraint")
+            if any(a["task_id"] == f["task_id"] for a in added):
+                raise _refuse("23505", "task_followups_once")
+            added.append(
+                {
+                    "id": str(uuid.uuid4()),
+                    "task_id": f["task_id"],
+                    "person_id": person_id,
+                    "send_id": send["id"],
+                    "rule": f["rule"],
+                    "asked_at": now,
+                    "asked_on": local_date,
+                    "answer": None,
+                    "answer_note": None,
+                    "answer_due_on": None,
+                    "answered_at": None,
+                    "comment_id": None,
+                    "told_send_id": None,
+                }
+            )
+        sends[send["id"]] = send
+        for f in added:
+            self.rows["task_followups"][f["id"]] = f
+        for followup_id in told.get("followups", []):
+            row = self.rows["task_followups"].get(followup_id)
+            if row is not None and row["told_send_id"] is None:
+                row["told_send_id"] = send["id"]
+        for verdict_id in told.get("verdicts", []):
+            row = self.rows["task_verdicts"].get(verdict_id)
+            if row is not None and row.get("told_send_id") is None:
+                row["told_send_id"] = send["id"]
+        return {
+            "send_id": send["id"],
+            "followups": [{"task_id": f["task_id"], "id": f["id"]} for f in added],
+        }
+
+    def release_agent_send(self, send_id: str) -> None:
+        """The record goes; its check-ins by cascade; `told_send_id` set null."""
+        self.rows["task_agent_sends"].pop(send_id, None)
+        followups = self.rows["task_followups"]
+        for fid in [f["id"] for f in followups.values() if f["send_id"] == send_id]:
+            del followups[fid]
+        for f in followups.values():
+            if f["told_send_id"] == send_id:
+                f["told_send_id"] = None
+        for v in self.rows["task_verdicts"].values():
+            if v.get("told_send_id") == send_id:
+                v["told_send_id"] = None
+
+    def release_stale_agent_sends(self, before: str) -> int:
+        stale = [
+            r["id"]
+            for r in self.rows["task_agent_sends"].values()
+            if r["sent_at"] is None and _at(r["claimed_at"]) < _at(before)
+        ]
+        for send_id in stale:
+            self.release_agent_send(send_id)
+        return len(stale)
+
+    def mark_agent_sent(
+        self, send_id: str, sent_at: str, channel: str, slack_user_id: str | None
+    ) -> None:
+        if channel not in ("slack", "email") or (slack_user_id and channel != "slack"):
+            raise CheckViolation(f"task_agent_sends violates a check: {channel}")
+        self.rows["task_agent_sends"][send_id].update(
+            sent_at=sent_at, channel=channel, slack_user_id=slack_user_id
+        )
+
+    def answer_followup(
+        self, followup_id: str, person_id: str, answer: str, note: str | None, due_on: str | None
+    ) -> bool:
+        """078 `task_followup_answer`, with `task_followups`' checks."""
+        row = self.rows["task_followups"].get(followup_id)
+        if row is None or row["person_id"] != person_id or row["answer"] is not None:
+            return False
+        note = (note or "").strip() or None
+        if (
+            answer not in FOLLOWUP_ANSWERS
+            or (note is not None and len(note) > 500)
+            or (answer == "blocked" and note is None)
+            or ((answer == "more_time") != (due_on is not None))
+        ):
+            raise CheckViolation(f"task_followups violates a check: {answer}")
+        row.update(
+            answer=answer,
+            answer_note=note,
+            answer_due_on=due_on,
+            answered_at=agent_jobs._now().isoformat(),
+        )
+        return True
+
+    def unanswer_followup(self, followup_id: str) -> None:
+        row = self.rows["task_followups"].get(followup_id)
+        if row is not None and row["comment_id"] is None:
+            row.update(answer=None, answer_note=None, answer_due_on=None, answered_at=None)
+
+    def set_followup_comment(self, followup_id: str, comment_id: str) -> None:
+        self.rows["task_followups"][followup_id]["comment_id"] = comment_id
+
+    # -- Claude on tasks (079) ------------------------------------------------
+
+    def insert_task_ai_usage(self, row: dict[str, Any]) -> None:
+        """079 `task_ai_usage`'s checks."""
+        assert row["job"] in AI_JOBS, row["job"]
+        assert row["outcome"] in AI_OUTCOMES, row["outcome"]
+        assert row["input_tokens"] >= 0 and row["output_tokens"] >= 0
+        assert Decimal(str(row["cost_usd"])) >= 0
+        assert len(row["model"]) <= 100
+        assert set(row) <= {
+            "job",
+            "model",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd",
+            "outcome",
+            "at",
+        }, sorted(row)
+        out = {"id": str(uuid.uuid4()), "at": ai_jobs._now().isoformat(), **row}
+        self.rows["task_ai_usage"][out["id"]] = out
+
+    def task_ai_spend(self, since: datetime) -> dict[str, Any]:
+        """079 `task_ai_spend`: the sums since `since`, as decimal strings."""
+        by_job: dict[str, Decimal] = {}
+        for r in self.rows["task_ai_usage"].values():
+            if _at(r["at"]) >= since:
+                by_job[r["job"]] = by_job.get(r["job"], Decimal(0)) + Decimal(str(r["cost_usd"]))
+        return {
+            "total_usd": str(sum(by_job.values(), Decimal(0))),
+            "by_job": {job: str(usd) for job, usd in by_job.items()},
+        }
+
+    @staticmethod
+    def _draft_check(row: dict[str, Any]) -> None:
+        outcome = row.get("outcome")
+        criteria = row.get("criteria") or []
+        if (
+            row["status"] not in AI_STATUSES
+            or (outcome is not None and not 1 <= len(outcome.strip()) <= 500)
+            or len(criteria) > 5
+            or any(not 1 <= len(c.strip()) <= 200 for c in criteria)
+            or len(row.get("error_public") or "") > 500
+            or (row["status"] == "queued") != (row.get("finished_at") is None)
+            or (row["status"] == "done" and outcome is None)
+        ):
+            raise CheckViolation(f"task_drafts violates a check: {row['status']}")
+
+    def create_draft(self, task_id: str, user_id: str) -> tuple[dict[str, Any], bool]:
+        """079 `task_drafts_one_queued`: the queued one, else a new one."""
+        if task_id not in self.rows["tasks"]:
+            raise _refuse("23503", "violates foreign key constraint")
+        for row in self.rows["task_drafts"].values():
+            if (row["task_id"], row["requested_by"], row["status"]) == (
+                task_id,
+                user_id,
+                "queued",
+            ):
+                return dict(row), False
+        row = {
+            "id": str(uuid.uuid4()),
+            "task_id": task_id,
+            "requested_by": user_id,
+            "status": "queued",
+            "outcome": None,
+            "criteria": [],
+            "error_public": None,
+            "created_at": ai_jobs._now().isoformat(),
+            "finished_at": None,
+        }
+        self.rows["task_drafts"][row["id"]] = row
+        return dict(row), True
+
+    def get_draft(self, draft_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_drafts"].get(draft_id)
+        return dict(row) if row else None
+
+    def finish_draft(self, draft_id: str, values: dict[str, Any]) -> None:
+        row = self.rows["task_drafts"].get(draft_id)
+        if row is None or row["status"] != "queued":
+            return
+        changed = {**row, **values}
+        self._draft_check(changed)
+        row.update(values)
+
+    @staticmethod
+    def _verdict_check(row: dict[str, Any]) -> None:
+        results = row.get("results")
+        done = row["status"] == "done"
+        if (
+            row["status"] not in AI_STATUSES
+            or (results is not None and not (isinstance(results, list) and 1 <= len(results) <= 5))
+            or len(row.get("model") or "") > 100
+            or len(row.get("error_public") or "") > 500
+            or done
+            != (
+                results is not None
+                and row.get("model") is not None
+                and row.get("generated_at") is not None
+            )
+        ):
+            raise CheckViolation(f"task_verdicts violates a check: {row['status']}")
+
+    def claim_verdict(
+        self, task_id: str, submitted_at: str, evidence_id: str, task_updated_at: str
+    ) -> dict[str, Any] | None:
+        """079 `task_verdicts_once`: a new queued reading, else None."""
+        if task_id not in self.rows["tasks"]:
+            raise _refuse("23503", "violates foreign key constraint")
+        for row in self.rows["task_verdicts"].values():
+            if row["task_id"] == task_id and _at(row["submitted_at"]) == _at(submitted_at):
+                return None
+        row = {
+            "id": str(uuid.uuid4()),
+            "task_id": task_id,
+            "submitted_at": submitted_at,
+            "evidence_id": evidence_id,
+            "task_updated_at": task_updated_at,
+            "status": "queued",
+            "results": None,
+            "model": None,
+            "generated_at": None,
+            "error_public": None,
+            "created_at": ai_jobs._now().isoformat(),
+            "approved_at": None,
+            "told_send_id": None,
+        }
+        self.rows["task_verdicts"][row["id"]] = row
+        return dict(row)
+
+    def get_verdict(self, task_id: str, submitted_at: str) -> dict[str, Any] | None:
+        for row in self.rows["task_verdicts"].values():
+            if row["task_id"] == task_id and _at(row["submitted_at"]) == _at(submitted_at):
+                return dict(row)
+        return None
+
+    def get_verdict_by_id(self, verdict_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_verdicts"].get(verdict_id)
+        return dict(row) if row else None
+
+    def finish_verdict(self, verdict_id: str, values: dict[str, Any]) -> None:
+        row = self.rows["task_verdicts"].get(verdict_id)
+        if row is None or row["status"] != "queued":
+            return
+        changed = {**row, **values}
+        self._verdict_check(changed)
+        row.update(values)
+
+    def expire_queued(self, before: str) -> dict[str, int]:
+        now = ai_jobs._now().isoformat()
+        counts = {"drafts": 0, "verdicts": 0}
+        for row in self.rows["task_drafts"].values():
+            if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
+                row.update(status="failed", error_public=ai_rules.LATE, finished_at=now)
+                counts["drafts"] += 1
+        for row in self.rows["task_verdicts"].values():
+            if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
+                row.update(status="failed", error_public=ai_rules.LATE)
+                counts["verdicts"] += 1
+        counts["goals"] = 0
+        for row in self.rows["task_goals"].values():
+            if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
+                row.update(status="failed", error_public=ai_rules.LATE, finished_at=now)
+                counts["goals"] += 1
+        return counts
+
+    def delete_drafts_before(self, before: str) -> int:
+        old = [k for k, r in self.rows["task_drafts"].items() if _at(r["created_at"]) < _at(before)]
+        for k in old:
+            del self.rows["task_drafts"][k]
+        return len(old)
+
+    # -- the agent decides (080) ----------------------------------------------
+
+    def approved_since(self, since: str) -> list[dict[str, Any]]:
+        rows = [
+            {k: t.get(k) for k in ("id", "title", "created_by", "assignee_id", "completed_at")}
+            for t in self.rows["tasks"].values()
+            if t.get("workspace_id") is None
+            and not t.get("deleted_at")
+            and t.get("outcome") is not None
+            and t["status"] == "done"
+            and t.get("completed_at")
+            and _at(t["completed_at"]) >= _at(since)
+            and t.get("created_by") != t.get("assignee_id")
+        ]
+        return sorted(rows, key=lambda r: r["id"])
+
+    def untold_agent_approvals(self) -> list[dict[str, Any]]:
+        rows = []
+        for v in self.rows["task_verdicts"].values():
+            if v.get("approved_at") and v.get("told_send_id") is None:
+                t = self.rows["tasks"].get(v["task_id"])
+                if not t or t.get("deleted_at"):
+                    continue
+                task = {
+                    k: t.get(k) for k in ("id", "title", "created_by", "assignee_id", "deleted_at")
+                }
+                rows.append({"id": v["id"], "approved_at": v["approved_at"], "task": task})
+        return sorted(rows, key=lambda r: r["id"])
+
+    def mark_verdict_approved(self, verdict_id: str, at: str) -> None:
+        row = self.rows["task_verdicts"].get(verdict_id)
+        if row is not None and row.get("approved_at") is None:
+            row["approved_at"] = at
+
+    @staticmethod
+    def _goal_check(row: dict[str, Any]) -> None:
+        """080 `task_goals`' checks."""
+        goal, candidates = row.get("goal"), row.get("candidates")
+        if (
+            row["status"] not in GOAL_STATUSES
+            or (goal is not None and not 1 <= len(goal.strip()) <= 1000)
+            or (
+                candidates is not None
+                and not (isinstance(candidates, list) and len(candidates) <= 8)
+            )
+            or len(row.get("error_public") or "") > 500
+        ):
+            raise CheckViolation(f"task_goals violates a check: {row['status']}")
+
+    def create_goal(self, user_id: str, goal: str) -> dict[str, Any] | None:
+        """080 `task_goals_one_queued`: None while the person has one queued."""
+        if any(
+            g["user_id"] == user_id and g["status"] == "queued"
+            for g in self.rows["task_goals"].values()
+        ):
+            return None
+        row = {
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "status": "queued",
+            "goal": goal,
+            "candidates": None,
+            "error_public": None,
+            "created_at": ai_jobs._now().isoformat(),
+            "finished_at": None,
+        }
+        self._goal_check(row)
+        self.rows["task_goals"][row["id"]] = row
+        return dict(row)
+
+    def get_goal(self, goal_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_goals"].get(goal_id)
+        return (
+            {
+                **row,
+                "candidates": [dict(c) for c in row["candidates"]]
+                if row["candidates"]
+                else row["candidates"],
+            }
+            if row
+            else None
+        )
+
+    def finish_goal(self, goal_id: str, values: dict[str, Any]) -> None:
+        row = self.rows["task_goals"].get(goal_id)
+        if row is None or row["status"] != "queued":
+            return
+        self._goal_check({**row, **values})
+        row.update(values)
+
+    def mark_goal_candidate(self, goal_id: str, index: int, handled: bool) -> bool:
+        """080 `task_goal_mark`."""
+        row = self.rows["task_goals"].get(goal_id)
+        if row is None or row["status"] != "ready":
+            return False
+        for c in row["candidates"] or []:
+            if c["index"] == index and c["handled"] is (not handled):
+                c["handled"] = handled
+                return True
+        return False
+
+    def close_goal(self, goal_id: str) -> bool:
+        """080 `task_goal_finish`."""
+        row = self.rows["task_goals"].get(goal_id)
+        if row is None or row["status"] != "ready":
+            return False
+        if any(not c["handled"] for c in row["candidates"] or []):
+            return False
+        row.update(status="closed", goal=None, candidates=None)
+        return True
+
+    def delete_goals_before(self, before: str) -> int:
+        old = [k for k, r in self.rows["task_goals"].items() if _at(r["created_at"]) < _at(before)]
+        for k in old:
+            del self.rows["task_goals"][k]
+        return len(old)
+
     # -- task_apply (049), with 047's checks ---------------------------------
 
     def apply(self, actor: dict[str, Any], ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """task_apply (data-model §5.2): all ops or none."""
         self.applied.append((actor, ops))
         who = actor.get("user_id")
-        if actor.get("kind") not in ("user", "system", "import") or (
+        if actor.get("kind") not in ("user", "system", "import", "agent") or (
             actor.get("kind") != "system" and not who
         ):
             raise _refuse("CRM22", "A task change needs an actor.")
@@ -447,7 +970,9 @@ class FakeTaskStore:
             self.crm.rows, self.crm.audit[audit_len:] = snapshot, []
             raise
 
-    def _allowed(self, actor: dict[str, Any], table: str, subject: dict[str, Any]) -> bool:
+    def _allowed(
+        self, actor: dict[str, Any], table: str, subject: dict[str, Any], op: dict[str, Any]
+    ) -> bool:
         if table == "task_import_runs":
             # 049: the actor is the run's uploader.
             return subject.get("uploader_id") == actor.get("user_id")
@@ -458,6 +983,33 @@ class FakeTaskStore:
         if task is None:
             return False
         who = actor.get("user_id")
+        if actor["kind"] == "agent":
+            # 080: the requester's approval, its series' next occurrence and
+            # that occurrence's links (a `$ref:` task), as sent.
+            sent = op.get("values") or {}
+            return (
+                task.get("workspace_id") is None
+                and task.get("created_by") == who
+                and (
+                    (
+                        table == "tasks"
+                        and op["op"] == "update"
+                        and sent.get("status") == "done"
+                        and set(sent) <= AGENT_APPROVAL_COLUMNS
+                    )
+                    or (
+                        table == "tasks"
+                        and op["op"] == "insert"
+                        and "series_id" in sent
+                        and "created_by" in sent
+                    )
+                    or (
+                        table == "task_links"
+                        and op["op"] == "insert"
+                        and str(sent.get("task_id") or "").startswith("$ref:")
+                    )
+                )
+            )
         if task.get("workspace_id") is not None:
             return any(
                 m["workspace_id"] == task["workspace_id"] and m["user_id"] == who
@@ -582,11 +1134,14 @@ class FakeTaskStore:
             if table == "inbox_items":
                 # 055: no creator column; the owner is the item's.
                 del row["created_by"]
-            if not self._allowed(actor, table, row):
+            if not self._allowed(actor, table, row, op):
                 raise _refuse("CRM04", "No such task.")
             if table == "tasks":
                 self._parent_check(row)
                 self._lifeos_key_check(row)
+            if table == "task_comments" and row["kind"] not in COMMENT_KINDS:
+                # 078 `task_comments_kind_check`.
+                raise CheckViolation(f"task_comments violates task_comments_kind_check: {row}")
             if table == "task_comments":
                 # 052 `task_comments_workspace`.
                 task = self.rows["tasks"].get(row["task_id"]) or {}
@@ -599,7 +1154,7 @@ class FakeTaskStore:
             return {"ref": op.get("ref"), "id": row["id"], "row": dict(row)}
 
         row = rows.get(op.get("id"))
-        if row is None or not self._allowed(actor, table, row):
+        if row is None or not self._allowed(actor, table, row, op):
             raise _refuse("CRM04", "No such task.")
         if op.get("expect_updated_at") and _at(op["expect_updated_at"]) != _at(row["updated_at"]):
             raise _refuse(
@@ -733,6 +1288,11 @@ class TaskWorld:
         self.messages: list[notify.Message] = []
         monkeypatch.setattr(notices, "enqueue", notices.send)
         monkeypatch.setattr(notify, "deliver", self._deliver)
+        # 012 S2: the days each person is away, as the job reads them.
+        self.holidays: dict[str, set[date]] = {}
+        self.leave: dict[str, dict[date, Decimal]] = {}
+        monkeypatch.setattr(holidays, "holidays_by_person", self._holidays_by_person)
+        monkeypatch.setattr(timesheets, "leave_days_for", self._leave_days_for)
         labs, me = "?workspace=labs", as_(ID["owner"])
         self.acme = self._made(f"/api/v1/crm/companies{labs}", {"name": "Acme"})
         self.deepa = self._made(f"/api/v1/crm/people{labs}", {"first_name": "Deepa"})
@@ -759,6 +1319,27 @@ class TaskWorld:
     def _deliver(self, message: notify.Message) -> list[str]:
         self.messages.append(message)
         return ["slack"]
+
+    def away(self, who: str, day: date, *, holiday: bool = False, leave: str = "1.0") -> None:
+        """`who` (a key of `ID`) is away on `day`: a holiday of their
+        location, or leave of `leave` days (pending or approved)."""
+        if holiday:
+            self.holidays.setdefault(ID[who], set()).add(day)
+        else:
+            self.leave.setdefault(ID[who], {})[day] = Decimal(leave)
+
+    def _holidays_by_person(
+        self, user_ids: list[str], start: date, end: date
+    ) -> dict[str, set[date]]:
+        return {u: {d for d in self.holidays.get(u, set()) if start <= d <= end} for u in user_ids}
+
+    def _leave_days_for(
+        self, user_ids: list[str], start: date, end: date, **_: Any
+    ) -> dict[str, dict[date, Decimal]]:
+        return {
+            u: {d: f for d, f in self.leave.get(u, {}).items() if start <= d <= end}
+            for u in user_ids
+        }
 
     def _made(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         r = self.http.post(path, json=body, headers=as_(ID["owner"]))

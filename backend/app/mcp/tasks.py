@@ -130,7 +130,15 @@ async def task_update(
     changes may hold title, notes, status (open, waiting, done, cancelled),
     due_on, bucket, priority, tags, assignee_id, parent_id, waiting_on_id,
     waiting_on_text and category_id. Changing the bucket never changes the
-    due date."""
+    due date. On a task with no workspace that the caller created, changes
+    may also hold outcome (one sentence saying what will be true when it is
+    finished) and criteria (up to five short checks), once outcomes are
+    switched on for them; a task with an outcome that someone else is doing
+    is marked done only by the person who asked for it. changes may also hold
+    follow (whether the task agent follows up the task; only the person who
+    asked for it changes it) and routine (whether the task agent approves it
+    when Claude reads every check as met; only the person who asked for it
+    changes it, and turning it on needs an outcome)."""
     body = dict(changes)
     if expect_updated_at is not None:
         body["expect_updated_at"] = expect_updated_at
@@ -140,8 +148,30 @@ async def task_update(
 @mcp.tool(annotations=WRITE)
 async def task_complete(ctx: Context, task_id: str) -> dict:
     """ANYONE WITH MY TASKS SWITCHED ON, ON A TASK THEY MAY CHANGE. CONFIRM
-    FIRST. Marks a task done."""
+    FIRST. Marks a task done. A task with an outcome that someone else asked
+    for is refused: its assignee submits it for sign-off with task_submit,
+    and the person who asked for it marks it done, which approves it."""
     return await _api(ctx, "POST", f"{_task_path(task_id)}/complete")
+
+
+@mcp.tool(annotations=WRITE)
+async def task_submit(ctx: Context, task_id: str, note: str) -> dict:
+    """ANYONE WITH MY TASKS SWITCHED ON, ON A TASK ASSIGNED TO THEM. Submits a
+    task that has an outcome for sign-off by the person who asked for it,
+    with a note of 1 to 2,000 characters saying what was done and where to
+    see it. The task then waits on that person. CONFIRM FIRST: say which
+    task and the note, and get a yes."""
+    return await _api(ctx, "POST", f"{_task_path(task_id)}/submit", body={"note": note})
+
+
+@mcp.tool(annotations=WRITE)
+async def task_send_back(ctx: Context, task_id: str, note: str) -> dict:
+    """ANYONE WITH MY TASKS SWITCHED ON, ON A TASK THEY ASKED FOR. Sends a
+    task that is waiting for your sign-off back to the person doing it, with
+    a note of 1 to 2,000 characters saying what is still missing. The task
+    is Open again. CONFIRM FIRST: say which task and the note, and get a
+    yes."""
+    return await _api(ctx, "POST", f"{_task_path(task_id)}/send-back", body={"note": note})
 
 
 @mcp.tool(annotations=READ)

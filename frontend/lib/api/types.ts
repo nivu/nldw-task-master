@@ -47,8 +47,12 @@ interface MeBase {
   /** Spec 007 — every account's CRM workspaces; empty until S1b adds them. */
   crm: { workspaces: MeCrmWorkspace[] };
   /** Spec 008 FR-TASK-ROLL-01, -03 — the effective tasks phase level (0 = off,
-   *  1–4 cumulative), for staff and `crm_only` alike. */
-  tasks: { level: number };
+   *  1–5 cumulative; 5 is spec 012's outcomes), for staff and `crm_only` alike. */
+  tasks: {
+    level: number;
+    /** Spec 012 FR-AGT-AUTO-02 — "Plan a goal" is offered. */
+    goals: boolean;
+  };
 }
 
 export interface StaffMe extends MeBase {

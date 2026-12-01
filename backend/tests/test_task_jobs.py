@@ -66,3 +66,10 @@ class TestTheSchedule:
 
     def test_the_task_is_registered(self):
         assert "tasks.purge_deleted" in celery_app.tasks
+
+    def test_the_agent_runs_hourly_at_minute_23(self):
+        # 012 plan §12.7: off the hour, minute 7 and the quarter hours.
+        entry = celery_app.conf.beat_schedule["tasks-agent-tick"]
+        assert entry["task"] == "tasks.agent_tick"
+        assert entry["schedule"] == crontab(minute=23)
+        assert "tasks.agent_tick" in celery_app.tasks

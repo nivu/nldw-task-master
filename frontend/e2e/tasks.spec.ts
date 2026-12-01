@@ -298,3 +298,46 @@ test("the Brief shows a workspace's To review as its own card, opening the Revie
   // No card without a title, and no link to an object page that does not exist.
   await expect(page.locator('a[href*="undefined"]')).toHaveCount(0);
 });
+
+test("012 FR-AGT-FOL-11: a CRM-only seller opens the agent's /crm?task= link and sees the check-in", async ({
+  page,
+  request,
+}) => {
+  // The check-in is made by the hourly agent job, which a browser test
+  // cannot run; the task is real and its detail is answered with what the
+  // backend adds for the person asked (contracts §7.3).
+  const title = `Chase the PO ${Date.now().toString(36)}`;
+  const token = await tokenFor(request, PEOPLE.crmOnly);
+  const r = await request.post("/api/proxy/api/v1/tasks", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { title, due_on: "2020-01-01" },
+  });
+  expect(r.ok(), await r.text()).toBeTruthy();
+  const id: string = (await r.json()).id;
+  await page.route(`**/api/proxy/api/v1/tasks/${id}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        checkin: {
+          id: "d0000000-0000-4000-8000-000000000001",
+          asked_at: "2026-12-02T05:00:00+00:00",
+          rule: "overdue",
+          why: "Overdue",
+        },
+      },
+    });
+  });
+  await submitSignIn(page, PEOPLE.crmOnly, "**/crm/labs");
+  await page.goto(`/crm?task=${id}`);
+  await page.waitForURL(`**/crm/labs/my-tasks?task=${id}`);
+  const checkin = page.getByRole("region", { name: "The task agent asks: how is this going?" });
+  await expect(checkin).toBeVisible();
+  await expect(checkin).toContainText("Overdue");
+  await expect(checkin.getByRole("button", { name: "On track" })).toBeVisible();
+  await expect(checkin.getByRole("button", { name: "Blocked" })).toBeVisible();
+  await expect(checkin.getByRole("button", { name: "Need more time" })).toBeVisible();
+});

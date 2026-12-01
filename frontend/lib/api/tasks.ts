@@ -21,8 +21,12 @@ import type {
   QuickAddPreview,
   TaskAudienceIn,
   TaskBrief,
+  TaskCheckinIn,
   TaskComment,
   TaskDetail,
+  TaskDraft,
+  TaskGoal,
+  TaskGoalDraftIn,
   TaskIn,
   TaskLinkable,
   TaskLinkIn,
@@ -111,7 +115,43 @@ export const removeTaskLink = (id: string, linkId: string) =>
 
 export const acceptTask = (id: string) => call<TaskOut>(`/${id}/accept`, { method: "POST" });
 
-export const handBackTask = (id: string, note: string) =>
+/** Spec 012 FR-AGT-REV-02 — the assignee asks the requester to sign it off. */
+export const submitTask = (id: string, note: string) =>
+  call<TaskOut>(`/${id}/submit`, { method: "POST", ...body({ note }) });
+
+/** Spec 012 FR-AGT-REV-04 — the requester sends it back with what is missing. */
+export const sendBackTask = (id: string, note: string) =>
+  call<TaskOut>(`/${id}/send-back`, { method: "POST", ...body({ note }) });
+
+/** Spec 012 FR-AGT-FOL-11 — the assignee answers the task agent's check-in. */
+export const answerCheckin = (id: string, payload: TaskCheckinIn) =>
+  call<TaskOut>(`/${id}/checkin`, { method: "POST", ...body(payload) });
+
+/** Spec 012 FR-AGT-AI-01 — Claude drafts an outcome; nothing is saved. */
+export const draftOutcome = (id: string) =>
+  call<{ draft_id: string; status: "queued" }>(`/${id}/draft-outcome`, { method: "POST" });
+
+export const getDraft = (id: string, draftId: string) =>
+  call<TaskDraft>(`/${id}/draft-outcome/${draftId}`);
+
+/** Spec 012 FR-AGT-AUTO-02 — Claude proposes tasks for a goal; nothing is
+ *  saved until a proposal is confirmed. */
+export const createGoal = (goal: string) =>
+  call<{ goal_id: string; status: "queued" }>("/goals", { method: "POST", ...body({ goal }) });
+
+export const getGoal = (goalId: string) => call<TaskGoal>(`/goals/${encodeURIComponent(goalId)}`);
+
+/** Without `draft`, the proposal is confirmed as Claude wrote it. */
+export const confirmGoalCandidate = (goalId: string, index: number, draft?: TaskGoalDraftIn) =>
+  call<TaskOut>(`/goals/${encodeURIComponent(goalId)}/confirm`, {
+    method: "POST",
+    ...body(draft ? { index, draft } : { index }),
+  });
+
+export const dropGoalCandidate = (goalId: string, index: number) =>
+  call<{ dropped: true }>(`/goals/${encodeURIComponent(goalId)}/drop`, { method: "POST", ...body({ index }) });
+
+export const handBackTask =(id: string, note: string) =>
   call<TaskOut>(`/${id}/hand-back`, { method: "POST", ...body({ note }) });
 
 export const getTaskComments = (id: string) => call<TaskComment[]>(`/${id}/comments`);

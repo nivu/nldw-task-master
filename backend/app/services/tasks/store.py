@@ -17,11 +17,12 @@ database's refusals exactly as the CRM's does.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from postgrest.exceptions import APIError
 
+from app.domain.tasks import ai_rules, outcomes
 from app.services import settings_store
 from app.services import supabase as db
 from app.services.crm import CrmRefused
@@ -45,6 +46,13 @@ _PAGE = 1000
 #: The audit's names of a task's rows, before and after the rename (FR-TASK-CHG-07).
 _TASK_TABLES = ("tasks", "crm_tasks")
 _LINK_TABLES = ("task_links", "crm_task_links")
+#: Plan §12.3 — what the hourly job reads of a followed task.
+_FOLLOWED_COLUMNS = (
+    "id, title, outcome, criteria, due_on, status, created_by, assignee_id, "
+    "updated_at, submitted_at, follow, routine, workspace_id"
+)
+#: A check-in with whether its message was sent (078 `task_followups.send_id`).
+_FOLLOWUP_COLUMNS = "*, send:task_agent_sends!task_followups_send_id_fkey(sent_at)"
 
 
 #: 053 (data-model §2.8): a second next occurrence of one due date, in a race.
@@ -615,3 +623,443 @@ def default_level() -> int:
         return int(settings_store.get("tasks_default_level", 0))
     except (TypeError, ValueError):
         return 0
+
+
+def switches() -> outcomes.Switches:
+    """D15 — the settings of S2 to S4. Only a stored JSON `true` is on: a
+    string, another value or a failed read is off."""
+    try:
+        return outcomes.Switches(
+            followups=settings_store.get("tasks_agent_followups", False) is True,
+            ai=settings_store.get("tasks_ai", False) is True,
+            approvals=settings_store.get("tasks_agent_approvals", False) is True,
+        )
+    except Exception:
+        return outcomes.OFF
+
+
+# ---------------------------------------------------------------------------
+# The agent's records — spec 012 FR-AGT-FOL-04, -07 (078)
+# ---------------------------------------------------------------------------
+
+
+def _followup(row: dict[str, Any]) -> dict[str, Any]:
+    send = row.pop("send", None) or {}
+    return {**row, "sent": send.get("sent_at") is not None}
+
+
+def followed_tasks() -> list[dict[str, Any]]:
+    """FR-AGT-FOL-01 — the live tasks with no workspace that carry an
+    outcome, are Open or Waiting, keep "Agent follows up" on and are someone
+    else's to do (`tasks_followed`), every row, page by page."""
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = (
+            db.supabase.table("tasks")
+            .select(_FOLLOWED_COLUMNS)
+            .is_("workspace_id", "null")
+            .is_("deleted_at", "null")
+            .not_.is_("outcome", "null")
+            .in_("status", ["open", "waiting"])
+            .eq("follow", True)
+            .order("id")
+            .range(offset, offset + _PAGE - 1)
+            .execute()
+            .data
+            or []
+        )
+        rows += page
+        if len(page) < _PAGE:
+            break
+        offset += _PAGE
+    return [r for r in rows if r.get("created_by") != r.get("assignee_id")]
+
+
+def followups_for(task_ids: list[str]) -> list[dict[str, Any]]:
+    """These tasks' check-ins, newest first, each with `sent`."""
+    if not task_ids:
+        return []
+    rows = _in_batches(
+        lambda: db.supabase.table("task_followups").select(_FOLLOWUP_COLUMNS), "task_id", task_ids
+    )
+    rows.sort(key=lambda r: r["id"])
+    rows.sort(key=lambda r: datetime.fromisoformat(str(r["asked_at"])), reverse=True)
+    return [_followup(r) for r in rows]
+
+
+def get_followup(followup_id: str) -> dict[str, Any] | None:
+    """One check-in, with `sent`."""
+    rows = (
+        db.supabase.table("task_followups")
+        .select(_FOLLOWUP_COLUMNS)
+        .eq("id", followup_id)
+        .execute()
+        .data
+    )
+    return _followup(rows[0]) if rows else None
+
+
+def open_followup(task_id: str, person_id: str) -> dict[str, Any] | None:
+    """The person's newest unanswered check-in on the task whose message was
+    sent, or None (FR-AGT-FOL-11)."""
+    rows = (
+        db.supabase.table("task_followups")
+        .select(_FOLLOWUP_COLUMNS)
+        .eq("task_id", task_id)
+        .eq("person_id", person_id)
+        .is_("answer", "null")
+        .order("asked_at", desc=True)
+        .execute()
+        .data
+        or []
+    )
+    sent = [f for f in map(_followup, rows) if f["sent"]]
+    return sent[0] if sent else None
+
+
+def get_agent_send(send_id: str) -> dict[str, Any] | None:
+    """One day's message record."""
+    rows = db.supabase.table("task_agent_sends").select("*").eq("id", send_id).execute().data
+    return rows[0] if rows else None
+
+
+def claim_agent_send(
+    person_id: str, local_date: str, followups: list[dict[str, Any]], told: dict[str, list[str]]
+) -> dict[str, Any] | None:
+    """Data-model §8.5 `task_agent_claim` — `{send_id, followups: [{task_id,
+    id}]}`, or None when the person's day is claimed already."""
+    return (
+        rpc(
+            "task_agent_claim",
+            {
+                "p_person": person_id,
+                "p_local_date": local_date,
+                "p_followups": followups,
+                "p_told": told,
+            },
+        )
+        or None
+    )
+
+
+def release_agent_send(send_id: str) -> None:
+    """Frees the day: deletes the record and, by cascade, its check-ins."""
+    db.supabase.table("task_agent_sends").delete().eq("id", send_id).execute()
+
+
+def release_stale_agent_sends(before: str) -> int:
+    """Frees each day claimed before `before` and never sent (a run that
+    stopped between claim and send); how many."""
+    rows = (
+        db.supabase.table("task_agent_sends")
+        .delete()
+        .is_("sent_at", "null")
+        .lt("claimed_at", before)
+        .execute()
+        .data
+        or []
+    )
+    return len(rows)
+
+
+def mark_agent_sent(send_id: str, sent_at: str, channel: str, slack_user_id: str | None) -> None:
+    """Records when the day's message went, through which channel, and to
+    which Slack user."""
+    db.supabase.table("task_agent_sends").update(
+        {"sent_at": sent_at, "channel": channel, "slack_user_id": slack_user_id}
+    ).eq("id", send_id).execute()
+
+
+def answer_followup(
+    followup_id: str, person_id: str, answer: str, note: str | None, due_on: str | None
+) -> bool:
+    """Data-model §8.5 `task_followup_answer` — true when this call answered
+    it."""
+    return bool(
+        rpc(
+            "task_followup_answer",
+            {
+                "p_followup": followup_id,
+                "p_person": person_id,
+                "p_answer": answer,
+                "p_note": note,
+                "p_due_on": due_on,
+            },
+        )
+    )
+
+
+def unanswer_followup(followup_id: str) -> None:
+    """Data-model §8.5 `task_followup_unanswer`."""
+    rpc("task_followup_unanswer", {"p_followup": followup_id})
+
+
+def set_followup_comment(followup_id: str, comment_id: str) -> None:
+    """The `checkin` comment that holds the answer."""
+    db.supabase.table("task_followups").update({"comment_id": comment_id}).eq(
+        "id", followup_id
+    ).execute()
+
+
+# ---------------------------------------------------------------------------
+# Claude on tasks — spec 012 FR-AGT-AI-01, -02, -04 (079)
+# ---------------------------------------------------------------------------
+
+
+def insert_task_ai_usage(row: dict[str, Any]) -> None:
+    """One model call's record: job, model, tokens, cost, outcome, time; no
+    text."""
+    db.supabase.table("task_ai_usage").insert(row).execute()
+
+
+def task_ai_spend(since: datetime) -> dict[str, Any]:
+    """Data-model §9.2 `task_ai_spend` — `{total_usd, by_job}` since `since`,
+    as decimal strings."""
+    return rpc("task_ai_spend", {"p_from": since.isoformat()}) or {"total_usd": "0", "by_job": {}}
+
+
+def _queued_draft(task_id: str, user_id: str) -> dict[str, Any] | None:
+    rows = (
+        db.supabase.table("task_drafts")
+        .select("*")
+        .eq("task_id", task_id)
+        .eq("requested_by", user_id)
+        .eq("status", "queued")
+        .execute()
+        .data
+        or []
+    )
+    return rows[0] if rows else None
+
+
+def create_draft(task_id: str, user_id: str) -> tuple[dict[str, Any], bool]:
+    """A new queued draft and True, or, while one of this task for this
+    person is queued (`task_drafts_one_queued`), that one and False."""
+    try:
+        rows = (
+            db.supabase.table("task_drafts")
+            .insert({"task_id": task_id, "requested_by": user_id})
+            .execute()
+            .data
+        )
+        return rows[0], True
+    except APIError as exc:
+        if exc.code != "23505":
+            raise
+    queued = _queued_draft(task_id, user_id)
+    if queued is None:
+        # Finished between the clash and the read: ask once more.
+        return create_draft(task_id, user_id)
+    return queued, False
+
+
+def get_draft(draft_id: str) -> dict[str, Any] | None:
+    """One draft; the caller checks its task and requester."""
+    rows = db.supabase.table("task_drafts").select("*").eq("id", draft_id).execute().data
+    return rows[0] if rows else None
+
+
+def finish_draft(draft_id: str, values: dict[str, Any]) -> None:
+    """Ends a draft that is still queued; one already ended stays as it is."""
+    db.supabase.table("task_drafts").update(values).eq("id", draft_id).eq(
+        "status", "queued"
+    ).execute()
+
+
+def claim_verdict(
+    task_id: str, submitted_at: str, evidence_id: str, task_updated_at: str
+) -> dict[str, Any] | None:
+    """A new queued reading of this submission, or None when it has one
+    (`task_verdicts_once`)."""
+    rows = (
+        db.supabase.table("task_verdicts")
+        .upsert(
+            {
+                "task_id": task_id,
+                "submitted_at": submitted_at,
+                "evidence_id": evidence_id,
+                "task_updated_at": task_updated_at,
+            },
+            on_conflict="task_id,submitted_at",
+            ignore_duplicates=True,
+        )
+        .execute()
+        .data
+        or []
+    )
+    return rows[0] if rows else None
+
+
+def get_verdict(task_id: str, submitted_at: str) -> dict[str, Any] | None:
+    """The reading of this submission of the task, or None."""
+    rows = (
+        db.supabase.table("task_verdicts")
+        .select("*")
+        .eq("task_id", task_id)
+        .eq("submitted_at", submitted_at)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def get_verdict_by_id(verdict_id: str) -> dict[str, Any] | None:
+    """One reading."""
+    rows = db.supabase.table("task_verdicts").select("*").eq("id", verdict_id).execute().data
+    return rows[0] if rows else None
+
+
+def finish_verdict(verdict_id: str, values: dict[str, Any]) -> None:
+    """Ends a reading that is still queued; one already ended stays as it is."""
+    db.supabase.table("task_verdicts").update(values).eq("id", verdict_id).eq(
+        "status", "queued"
+    ).execute()
+
+
+def expire_queued(before: str) -> dict[str, int]:
+    """FR-AGT-AI-06 — every draft and reading queued since before `before`
+    ends `failed`, "Claude did not answer in time."; how many of each."""
+    now = datetime.now(UTC).isoformat()
+    drafts = (
+        db.supabase.table("task_drafts")
+        .update({"status": "failed", "error_public": ai_rules.LATE, "finished_at": now})
+        .eq("status", "queued")
+        .lt("created_at", before)
+        .execute()
+        .data
+        or []
+    )
+    verdicts = (
+        db.supabase.table("task_verdicts")
+        .update({"status": "failed", "error_public": ai_rules.LATE})
+        .eq("status", "queued")
+        .lt("created_at", before)
+        .execute()
+        .data
+        or []
+    )
+    goals = (
+        db.supabase.table("task_goals")
+        .update({"status": "failed", "error_public": ai_rules.LATE, "finished_at": now})
+        .eq("status", "queued")
+        .lt("created_at", before)
+        .execute()
+        .data
+        or []
+    )
+    return {"drafts": len(drafts), "verdicts": len(verdicts), "goals": len(goals)}
+
+
+def delete_drafts_before(before: str) -> int:
+    """Deletes every draft asked for before `before`; how many."""
+    rows = db.supabase.table("task_drafts").delete().lt("created_at", before).execute().data or []
+    return len(rows)
+
+
+# ---------------------------------------------------------------------------
+# The agent decides — spec 012 FR-AGT-AUTO-01 to -03 (080)
+# ---------------------------------------------------------------------------
+
+
+def approved_since(since: str) -> list[dict[str, Any]]:
+    """FR-AGT-AUTO-03 — the live tasks with no workspace that carry an
+    outcome and were marked Done since `since`, never one kept for oneself;
+    every row, page by page."""
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = (
+            db.supabase.table("tasks")
+            .select("id, title, created_by, assignee_id, completed_at")
+            .is_("workspace_id", "null")
+            .is_("deleted_at", "null")
+            .not_.is_("outcome", "null")
+            .eq("status", "done")
+            .gte("completed_at", since)
+            .order("id")
+            .range(offset, offset + _PAGE - 1)
+            .execute()
+            .data
+            or []
+        )
+        rows += page
+        if len(page) < _PAGE:
+            break
+        offset += _PAGE
+    return [r for r in rows if r.get("created_by") != r.get("assignee_id")]
+
+
+def untold_agent_approvals() -> list[dict[str, Any]]:
+    """FR-AGT-AUTO-01 — the readings the agent approved on and no daily
+    message has reported yet, each with its task's `id`, `title`,
+    `created_by` and `assignee_id`; never one whose task is in the Trash."""
+    rows = (
+        db.supabase.table("task_verdicts")
+        .select(
+            "id, approved_at, "
+            "task:tasks!task_verdicts_task_id_fkey(id, title, created_by, assignee_id, deleted_at)"
+        )
+        .not_.is_("approved_at", "null")
+        .is_("told_send_id", "null")
+        .order("id")
+        .execute()
+        .data
+        or []
+    )
+    return [r for r in rows if r.get("task") and not r["task"].get("deleted_at")]
+
+
+def mark_verdict_approved(verdict_id: str, at: str) -> None:
+    """The agent approved the task on this reading."""
+    db.supabase.table("task_verdicts").update({"approved_at": at}).eq("id", verdict_id).is_(
+        "approved_at", "null"
+    ).execute()
+
+
+def create_goal(user_id: str, goal: str) -> dict[str, Any] | None:
+    """A new queued goal, or None while the person has one queued
+    (`task_goals_one_queued`)."""
+    try:
+        rows = (
+            db.supabase.table("task_goals")
+            .insert({"user_id": user_id, "goal": goal})
+            .execute()
+            .data
+        )
+    except APIError as exc:
+        if exc.code != "23505":
+            raise
+        return None
+    return rows[0]
+
+
+def get_goal(goal_id: str) -> dict[str, Any] | None:
+    """One goal; the caller checks its author."""
+    rows = db.supabase.table("task_goals").select("*").eq("id", goal_id).execute().data
+    return rows[0] if rows else None
+
+
+def finish_goal(goal_id: str, values: dict[str, Any]) -> None:
+    """Claude's answer (or its failure) on a goal still queued; one already
+    ended stays as it is."""
+    db.supabase.table("task_goals").update(values).eq("id", goal_id).eq(
+        "status", "queued"
+    ).execute()
+
+
+def mark_goal_candidate(goal_id: str, index: int, handled: bool) -> bool:
+    """Data-model §10.4 `task_goal_mark` — true when this call changed it."""
+    return bool(rpc("task_goal_mark", {"p_goal": goal_id, "p_index": index, "p_handled": handled}))
+
+
+def close_goal(goal_id: str) -> bool:
+    """Data-model §10.4 `task_goal_finish` — true when every proposal was
+    handled and the goal closed now."""
+    return bool(rpc("task_goal_finish", {"p_goal": goal_id}))
+
+
+def delete_goals_before(before: str) -> int:
+    """Deletes every goal typed before `before`; how many."""
+    rows = db.supabase.table("task_goals").delete().lt("created_at", before).execute().data or []
+    return len(rows)

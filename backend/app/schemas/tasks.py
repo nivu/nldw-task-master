@@ -9,7 +9,7 @@ request model forbids extra fields.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -89,6 +89,17 @@ class TaskPatch(BaseModel):
     # Phase 3 (FR-TASK-RRULE-01): an RRULE body of one of the four allowed
     # forms (domain/tasks/recurrence); null ends the series (FR-TASK-RRULE-04).
     recurrence: str | None = Field(default=None, max_length=200)
+    # 012 S1 (FR-AGT-OUT-01, -06): what will be true when the task is
+    # finished, and up to five checks; null removes them. Set by the task's
+    # requester only (domain/tasks/outcomes).
+    outcome: str | None = Field(default=None, max_length=500)
+    criteria: list[str] | None = Field(default=None, max_length=5)
+    # 012 S2 (FR-AGT-FOL-10): "Agent follows up"; null changes nothing. Set
+    # by the task's requester only.
+    follow: bool | None = None
+    # 012 S4 (FR-AGT-AUTO-05): "Routine", the agent may approve it; null
+    # changes nothing. Set by the task's requester only.
+    routine: bool | None = None
     expect_updated_at: datetime | None = None
 
 
@@ -130,10 +141,21 @@ class LifeOsMapping(BaseModel):
 
 class TaskNoteIn(BaseModel):
     """Contracts §2 `POST /tasks/{id}/hand-back` — the note kept as a
-    `hand_back` comment (FR-TASK-DEL-03)."""
+    `hand_back` comment (FR-TASK-DEL-03). Also the note of 012's
+    `POST /tasks/{id}/submit` and `/send-back` (FR-AGT-REV-02, -05)."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     note: str = Field(min_length=1, max_length=2_000)
+
+
+class TaskCheckinIn(BaseModel):
+    """012 contracts §7.4 `POST /tasks/{id}/checkin` — an answer to the
+    reader's open check-in (FR-AGT-FOL-11)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    answer: Literal["on_track", "blocked", "more_time"]
+    note: str | None = Field(default=None, max_length=500)
+    due_on: date | None = None
 
 
 class TaskCommentIn(BaseModel):
@@ -189,3 +211,91 @@ class VoiceDropIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     index: int = Field(ge=0)
+
+
+# ---------------------------------------------------------------------------
+# Spec 012 S3 — what Claude must answer (contracts §8.7; plan §13.3)
+# ---------------------------------------------------------------------------
+
+
+class TaskDraftOutput(BaseModel):
+    """FR-AGT-AI-01 — a drafted outcome and up to five criteria."""
+
+    model_config = ConfigDict(extra="forbid")
+    outcome: str = Field(min_length=1, max_length=500)
+    criteria: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(max_length=5)
+
+
+class TaskVerdictItem(BaseModel):
+    """FR-AGT-AI-02 — one check's result, by the check's index."""
+
+    model_config = ConfigDict(extra="forbid")
+    index: int = Field(ge=0, le=4)
+    result: Literal["met", "not_met", "cannot_tell"]
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class TaskVerdictOutput(BaseModel):
+    """FR-AGT-AI-02 — one result per check; indexes other than exactly
+    0 … n-1 are an invalid answer (`ai_rules.verdict_results`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    results: list[TaskVerdictItem] = Field(min_length=1, max_length=5)
+
+
+# ---------------------------------------------------------------------------
+# Spec 012 S4 — goals (contracts §9.5, §9.7; plan §14.7)
+# ---------------------------------------------------------------------------
+
+
+class TaskGoalIn(BaseModel):
+    """Contracts §9.5 `POST /tasks/goals` — the goal typed (FR-AGT-AUTO-02)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    goal: str = Field(min_length=1, max_length=1_000)
+
+
+class TaskGoalDraftIn(BaseModel):
+    """Contracts §9.5 — a proposal as the requester edited it; a null
+    `assignee_id` means the requester."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+    outcome: str = Field(min_length=1, max_length=500)
+    criteria: list[str] = Field(default_factory=list, max_length=5)
+    assignee_id: UUID | None = None
+    due_on: date | None = None
+
+
+class TaskGoalConfirmIn(BaseModel):
+    """Contracts §9.5 `POST /tasks/goals/{goal_id}/confirm` — the proposal,
+    and its edited draft when it was edited."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    index: int = Field(ge=0)
+    draft: TaskGoalDraftIn | None = None
+
+
+class TaskGoalDropIn(BaseModel):
+    """Contracts §9.5 `POST /tasks/goals/{goal_id}/drop` — the proposal."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    index: int = Field(ge=0)
+
+
+class TaskGoalItem(BaseModel):
+    """FR-AGT-AUTO-02 — one proposed task; `assignee` is a number from the
+    people list."""
+
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+    outcome: str = Field(min_length=1, max_length=500)
+    criteria: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(max_length=5)
+    assignee: int | None = Field(default=None, ge=1)
+
+
+class TaskGoalOutput(BaseModel):
+    """FR-AGT-AUTO-02 — at most eight proposed tasks."""
+
+    model_config = ConfigDict(extra="forbid")
+    tasks: list[TaskGoalItem] = Field(min_length=1, max_length=8)

@@ -337,10 +337,13 @@ AUDITED_010 = {"crm_capture_ignores"}
 
 
 def _010_sql() -> str:
-    """071–079's text with its comment lines left out (010 plan PD-1)."""
-    files = sorted(p for p in MIGRATIONS.glob("07*.sql") if 71 <= int(p.name[:3]) <= 79)
-    assert [p.name[:3] for p in files][:1] == ["071"]
-    return _sql(71, 79)
+    """071–074's text with its comment lines left out. 010 plan PD-1 set
+    071–079 aside for 010, but 010 shipped in 071–074 and later features
+    took 075 onwards (075, 076 leave; 077 spec 012), so the 010 sweeps stop
+    at 074."""
+    files = sorted(p for p in MIGRATIONS.glob("07*.sql") if 71 <= int(p.name[:3]) <= 74)
+    assert [p.name[:3] for p in files] == ["071", "072", "073", "074"]
+    return _sql(71, 74)
 
 
 class TestThe009Additions:
@@ -409,7 +412,7 @@ class TestThe009Additions:
 
 class TestThe010Additions:
     """Spec 010 data-model §5; plan PD-1; tasks T116 (S1): the sweeps above
-    re-run over 071–079. `NOT_AUDITED` is 007's, 009's and 010's lists;
+    re-run over 071–074. `NOT_AUDITED` is 007's, 009's and 010's lists;
     every table 010 creates is a log of that list or the ignore list (S3,
     audited, tasks T318), with RLS on and no browser grant; every function
     it creates or replaces is a `crm_` one with EXECUTE revoked; and 010

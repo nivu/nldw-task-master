@@ -21,7 +21,7 @@ from app.domain.calendar import (
     today_in_company_tz,
 )
 from app.domain.rules import OCCUPYING_STATES, is_locked
-from app.domain.tasks import rollout
+from app.domain.tasks import outcomes, rollout
 from app.services import balances
 from app.services import supabase as db
 from app.services.crm.context import workspaces_of
@@ -47,7 +47,8 @@ def whoami(user: AnyAccountDep) -> dict:
     knows whether to show a CRM link (FR-CRM-UI-03).
 
     Spec 008 FR-TASK-ROLL-01, -03 — everyone, `crm_only` included, gets their
-    effective tasks phase level, so both shells know what to show.
+    effective tasks phase level, so both shells know what to show; spec 012
+    FR-AGT-AUTO-02 adds whether they may plan a goal with the agent.
     """
     crm = {
         "workspaces": [
@@ -55,7 +56,8 @@ def whoami(user: AnyAccountDep) -> dict:
             for w in workspaces_of(user.id)
         ]
     }
-    tasks = {"level": rollout.level_for(user.profile, task_store.default_level())}
+    level = rollout.level_for(user.profile, task_store.default_level())
+    tasks = {"level": level, "goals": outcomes.may_plan(level, task_store.switches())}
     if user.is_crm_only:
         return {
             "id": user.id,

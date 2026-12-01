@@ -25,7 +25,9 @@ Phase 2: `task_brief` returns what `GET /tasks/brief` does
 
 Phase 4 (S4b): `inbox_add` (FR-TASK-INBOX-03) adds to the caller's own
 inbox, which nobody else sees, and is refused below level 4 —
-TestPhaseFour. Six task tools in all.
+TestPhaseFour. Spec 012 S2 adds `task_submit` and `task_send_back`
+(FR-AGT-FOL-09; their refusals: test_task_signoff_tools.py). Eight task
+tools in all.
 """
 
 from __future__ import annotations
@@ -40,8 +42,8 @@ from app.mcp import server
 from app.mcp import tasks as tools
 from app.mcp.server import ToolError
 
-#: Contracts §5 — the tools of the phases built (S1b: 4, S2b: 5, S4b: 6) and their
-#: caller lines.
+#: Contracts §5 — the tools of the phases built (S1b: 4, S2b: 5, S4b: 6; 012
+#: S2: 8) and their caller lines.
 CALLER_LINES = {
     "task_add": "ANYONE WITH MY TASKS SWITCHED ON. CONFIRM FIRST. Adds a task. With no links "
     "it is private to you, or shared with the assignee; a CRM link makes it a task of that "
@@ -61,8 +63,12 @@ CALLER_LINES = {
     "you belong to.",
     "inbox_add": "ANYONE WITH PHASE 4 OF TASKS SWITCHED ON. CONFIRM FIRST. Adds an idea, link "
     "or note to your private inbox.",
+    "task_submit": "ANYONE WITH MY TASKS SWITCHED ON, ON A TASK ASSIGNED TO THEM. Submits a "
+    "task that has an outcome for sign-off by the person who asked for it",
+    "task_send_back": "ANYONE WITH MY TASKS SWITCHED ON, ON A TASK THEY ASKED FOR. Sends a "
+    "task that is waiting for your sign-off back to the person doing it",
 }
-WRITES = {"task_add", "task_update", "task_complete", "inbox_add"}
+WRITES = {"task_add", "task_update", "task_complete", "inbox_add", "task_submit", "task_send_back"}
 
 
 class Ctx:
@@ -87,7 +93,7 @@ class TestTheTools:
     def test_exactly_the_task_tools(self):
         names = {n for n in _tools() if n.startswith("task_") or n == "inbox_add"}
         assert names == set(CALLER_LINES)
-        assert len(names) == 6
+        assert len(names) == 8
 
     def test_caller_line_and_confirm(self):
         tools_ = _tools()
@@ -112,6 +118,8 @@ class TestTheTools:
             "Priorities are urgent, high, normal (the default) and low",
             "Tasks never carry hours",
             "a viewer may change only the status of a task assigned to them",
+            "A task with an outcome is submitted with task_submit and signed off by the person "
+            "who asked for it with task_complete, or sent back with task_send_back.",
         ):
             assert words in text, words
 
@@ -135,6 +143,18 @@ class TestTheTools:
             ("task_list", {"assigned": "by_me"}, "GET", "/tasks"),
             ("task_brief", {}, "GET", "/tasks/brief"),
             ("inbox_add", {"kind": "idea", "title": "x"}, "POST", "/tasks/inbox"),
+            (
+                "task_submit",
+                {"task_id": "00000000-0000-4000-8000-0000000000aa", "note": "x"},
+                "POST",
+                "/tasks/00000000-0000-4000-8000-0000000000aa/submit",
+            ),
+            (
+                "task_send_back",
+                {"task_id": "00000000-0000-4000-8000-0000000000aa", "note": "x"},
+                "POST",
+                "/tasks/00000000-0000-4000-8000-0000000000aa/send-back",
+            ),
         ],
     )
     def test_one_api_call_each(self, monkeypatch, name, args, method, path):

@@ -112,8 +112,10 @@ sight of the task. Statuses are open, waiting (needs who or what it waits
 on), done and cancelled; buckets are today, this_week, this_month and later,
 and a task due today or earlier shows in today whatever its bucket.
 Priorities are urgent, high, normal (the default) and low. Tasks never carry
-hours, cost or day-log data. Every task_* tool that changes something needs
-the same CONFIRM FIRST.
+hours, cost or day-log data. A task with an outcome is submitted with
+task_submit and signed off by the person who asked for it with
+task_complete, or sent back with task_send_back. Every task_* tool that
+changes something needs the same CONFIRM FIRST.
 
 AI suggestions in the CRM (crm_review_list) never change anything by
 themselves: each needs the person's approval through crm_review_decide,
@@ -938,7 +940,9 @@ async def list_settings(ctx: Context) -> list:
 async def update_setting(ctx: Context, key: str, value: Any) -> dict:
     """ADMINS. Change a policy setting. CONFIRM FIRST; read list_settings for
     the meaning of each key and its accepted values.
-    invoice_payment_terms_days takes a whole number of days, 0-365."""
+    invoice_payment_terms_days takes a whole number of days, 0-365.
+    tasks_agent_followups, tasks_ai and tasks_agent_approvals take true or
+    false; tasks_ai_budget_usd takes an amount from 0 to 10000."""
     return await _api(ctx, "PUT", f"/admin/settings/{key}", body={"value": value})
 
 

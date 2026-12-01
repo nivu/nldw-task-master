@@ -285,6 +285,8 @@ def history(
         {
             "at": row["at"],
             "actor_name": names.get(row.get("actor_id")),
+            # 012 FR-AGT-AUTO-04: `agent` is shown as "Task agent".
+            "actor_kind": row.get("actor_label"),
             "action": row["action"],
             "changes": _changes(row, parents, newcomer=newcomer),
         }
@@ -314,6 +316,12 @@ def detail(actor: TaskActor, task_id: str) -> dict[str, Any]:
     out = present.present(me, [row], today=today)[0]
     out["subtasks"] = present.present(me, seen, today=today)
     out["history"] = history(actor, me, facts)
+    # 012 FR-AGT-REV-10: why it was submitted or sent back, at any phase.
+    out["sign_off_notes"] = service.sign_off_notes(me, row)
+    # 012 FR-AGT-FOL-11: the reader's own open check-in.
+    out["checkin"] = service.checkin_for(me, row)
+    # 012 FR-AGT-AI-02: Claude's reading of the current submission.
+    out["verdict"] = service.verdict_for(me, row)
     return out
 
 

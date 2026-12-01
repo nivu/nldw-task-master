@@ -21,10 +21,29 @@ Recurrence (phase 3, FR-TASK-RRULE-01 to -04): completing or cancelling a
 recurring task inserts its next occurrence in the same `task_apply` call
 that closes it and sets its `recurrence_spawned`, so reopening and closing
 it again creates no other; removing the recurrence ends the series.
+
+Outcomes and sign-off (spec 012 S1, FR-AGT-OUT-01 to -06, FR-AGT-REV-01 to
+-08): a task with no workspace may carry an outcome its requester set; when
+someone else is doing it, they submit it (`submit_task`) and only the
+requester marks it Done or sends it back (`send_back`). The rules are
+`domain/tasks/outcomes`; the three messages go whatever the actor's phase
+(FR-AGT-MSG-02), each naming the person who acted (FR-AGT-MSG-04). S2: the
+requester turns "Agent follows up" on or off (FR-AGT-FOL-10), and the
+person a check-in was sent to answers it (`answer_checkin`), kept as a
+`checkin` comment by them; the task itself is unchanged (FR-AGT-FOL-03, -11).
+S3: a person who may set the outcome asks Claude for a draft
+(`request_draft`, queued for `worker-crm-ai`, read back with `read_draft`);
+a submission whose requester is at level 5 queues Claude's reading of the
+evidence note (FR-AGT-AI-01, -02); a sign-off note cannot be deleted
+(FR-AGT-REV-11). This module imports the budget gate only, never the Claude
+wrapper (S3-R5). S4: the requester marks a task routine (FR-AGT-AUTO-05),
+and the agent approves one as its requester with the actor kind `agent`
+(`approve_as_agent`, FR-AGT-AUTO-01, -04).
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -32,13 +51,24 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from app.api.deps import CurrentUser
-from app.domain.tasks import delegation, recurrence, rollout, rules, visibility
+from app.domain.tasks import (
+    agent,
+    ai_rules,
+    delegation,
+    outcomes,
+    recurrence,
+    rollout,
+    rules,
+    visibility,
+)
 from app.domain.tasks.errors import TaskRefused
 from app.schemas.tasks import TaskCreate, TaskLinkIn, TaskPatch
 from app.services.crm import notifications
 from app.services.crm import records as crm_records
 from app.services.crm import store as crm_store
-from app.services.tasks import notices, present, store, viewer
+from app.services.tasks import ai_budget, notices, present, store, viewer
+
+logger = logging.getLogger("nldw-task-master")
 
 #: A CRM link's record type, as a person says it.
 _NOUNS = {"company": "company", "person": "person", "opportunity": "deal", "campaign": "campaign"}
@@ -71,14 +101,21 @@ DELETE_OWN = "Only the task's creator can delete it."
 RESTORE_CRM = "Only a workspace admin can restore this task."
 RESTORE_OWN = "Only the task's creator can restore it."
 NO_SUCH_COMMENT = "No such comment."
+NO_SUCH_DRAFT = "No such draft."
 COMMENT_AUTHOR = "Only its author can delete a comment."
+#: 012 — the audit labels of the three sign-off steps (data-model §5).
+SUBMITTED = "task.submitted"
+APPROVED = "task.approved"
+SENT_BACK = "task.sent_back"
+#: 012 S4 — the agent's approval (FR-AGT-AUTO-04).
+AUTO_APPROVED = "task.auto_approved"
 
 
 @dataclass(frozen=True)
 class TaskActor:
     user: CurrentUser  # app.api.deps.CurrentUser (staff or crm_only)
-    kind: Literal["user", "system", "import"] = "user"
-    channel: Literal["web", "mcp"] | None = None
+    kind: Literal["user", "system", "import", "agent"] = "user"
+    channel: Literal["web", "mcp", "slack"] | None = None
     suggestion_id: UUID | None = None  # set only by 009's Review Queue approval
 
     def as_rpc(self) -> dict:
@@ -190,8 +227,9 @@ def _notices(
     handed_back: bool = False,
 ) -> None:
     """FR-TASK-DEL-01, -05 — one job per message this write sends, when the
-    actor has phase 2 switched on; an import sends none (FR-TASK-IMP-06)."""
-    if actor.kind == "import":
+    actor has phase 2 switched on; an import sends none (FR-TASK-IMP-06), nor
+    does the agent, whose approval sends its own (012 FR-AGT-AUTO-01)."""
+    if actor.kind in ("import", "agent"):
         return
     notices.after_write(me.tasks_level, actor.user.id, before, after, handed_back=handed_back)
 
@@ -482,6 +520,23 @@ def _accepting_ops(actor: TaskActor, task: _Loaded) -> list[dict[str, Any]]:
     return [{"op": "update", "table": "tasks", "id": task.row["id"], "values": values}]
 
 
+def _requester(row: dict[str, Any]) -> dict[str, Any] | None:
+    """012 FR-AGT-REV-07 — the task's requester when the sign-off would be
+    theirs and their account is still active; read only for such a task."""
+    if not outcomes.requester_matters(row):
+        return None
+    found = next(iter(store.get_profiles([row["created_by"]])), None)
+    return found if found and found.get("is_active") else None
+
+
+def _check_done(actor: TaskActor, row: dict[str, Any]) -> None:
+    """012 FR-AGT-REV-01 — only its requester marks Done a task that needs
+    sign-off, on every path that sets Done."""
+    why = outcomes.done_refusal(row, actor.user.id, _requester(row) is not None)
+    if why:
+        raise TaskRefused(*why)
+
+
 #: Fields a change may not clear.
 _REQUIRED = ("title", "status", "priority", "tags", "assignee_id")
 
@@ -511,6 +566,11 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
         elif isinstance(value, date):
             value = value.isoformat()
         values["body" if name == "notes" else name] = value
+    # 012 FR-AGT-FOL-10, FR-AGT-AUTO-05: `follow: null` and `routine: null`
+    # change nothing.
+    for name in ("follow", "routine"):
+        if name in values and values[name] is None:
+            del values[name]
 
     if "tags" in values:
         try:
@@ -531,9 +591,56 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
             values["waiting_on_text"] = row.get("waiting_on_text")
     elif "waiting_on_text" in values:
         values["waiting_on_id"] = None
+    # 012 FR-AGT-OUT-01: the outcome and its criteria as this change leaves
+    # them; removing the outcome removes its criteria.
+    if {"outcome", "criteria"} & set(values):
+        try:
+            values.update(
+                outcomes.merged(row, {k: values[k] for k in ("outcome", "criteria") if k in values})
+            )
+        except ValueError as exc:
+            raise TaskRefused(422, str(exc)) from None
+        if not values["criteria"] and not row.get("criteria"):
+            del values["criteria"]
     # Only what changes is checked: a field sent as it is stored (a full-form
     # save) is not refused for a rule that has since changed around it.
     values = {k: v for k, v in values.items() if row.get(k) != v}
+    if {"outcome", "criteria"} & set(values):
+        # 012 FR-AGT-OUT-02, -03: the requester only, with outcomes switched on.
+        why = outcomes.change_refusal(
+            row,
+            actor.user.id,
+            task.me.tasks_level,
+            removing="outcome" in values and values["outcome"] is None,
+        )
+        if why:
+            raise TaskRefused(*why)
+    if "follow" in values:
+        # 012 FR-AGT-FOL-10: the requester only, at any level.
+        why = outcomes.follow_refusal(row, actor.user.id)
+        if why:
+            raise TaskRefused(*why)
+    if "routine" in values:
+        # 012 FR-AGT-AUTO-05: the requester only; turning it on needs level 5,
+        # the agent's approvals and an outcome as this change leaves it.
+        why = outcomes.routine_refusal(
+            row,
+            actor.user.id,
+            task.me.tasks_level,
+            store.switches(),
+            turning_on=values["routine"] is True,
+            outcome_after=values["outcome"] if "outcome" in values else row.get("outcome"),
+        )
+        if why:
+            raise TaskRefused(*why)
+    if "outcome" in values and values["outcome"] is None and row.get("routine"):
+        # Removing the outcome turns "Routine" off.
+        values["routine"] = False
+    if "assignee_id" in values and row.get("submitted_at"):
+        # 012 FR-AGT-REV-06.
+        raise TaskRefused(422, outcomes.WAITING_SIGN_OFF)
+    if values.get("status") == "done":
+        _check_done(actor, row)
     if "assignee_id" in values:
         _check_person(
             values["assignee_id"],
@@ -574,6 +681,9 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
         values["series_id"] = task_id
 
     changes = {k: v for k, v in values.items() if row.get(k) != v}
+    # 012 FR-AGT-REV-06: a submitted task whose status or Waiting on changes
+    # is submitted no longer.
+    changes.update(outcomes.withdrawn(row, changes))
     if not changes:
         return present.present(task.me, [row], today=_today(actor))[0]
     # FR-TASK-DEL-02: a new assignee has not accepted yet; any other change
@@ -588,9 +698,18 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
     op: dict[str, Any] = {"op": "update", "table": "tasks", "id": task_id, "values": changes}
     if patch.expect_updated_at is not None:
         op["expect_updated_at"] = patch.expect_updated_at.isoformat()
+    # 012 FR-AGT-REV-04: Done by the requester of a task someone else did is
+    # the sign-off.
+    approved = changes.get("status") == "done" and outcomes.is_approval(
+        {**row, **changes}, actor.user.id
+    )
+    if approved:
+        op["action"] = APPROVED
     result = store._apply_closing(actor.as_rpc(), [op], following, moves_due="due_on" in changes)
     written = result[0]["row"]
     _notices(actor, task.me, row, written)
+    if approved:
+        _tell(written, "approved", written["assignee_id"], actor.user.id)
     assigned = changes.get("assignee_id")
     spawned = result[1]["row"] if following else None
     return _after_write(actor, task, written, assigned=assigned, spawned=spawned)
@@ -603,18 +722,53 @@ def complete_task(actor: TaskActor, task_id: str) -> dict:
     _may_change(task, {"status"})
     if task.row["status"] == "done":
         return present.present(task.me, [task.row], today=_today(actor))[0]
+    _check_done(actor, task.row)
     values = rules.status_values("done", task.row["status"], _now())
     values.update(delegation.accepting(task.row, actor.user.id, _now().isoformat()))
+    values.update(outcomes.withdrawn(task.row, values))
     following = _next_occurrence(actor, task, {**task.row, **values})
     if following:
         values["recurrence_spawned"] = True
-    result = store._apply_closing(
-        actor.as_rpc(),
-        [{"op": "update", "table": "tasks", "id": task_id, "values": values}],
-        following,
-    )
+    op: dict[str, Any] = {"op": "update", "table": "tasks", "id": task_id, "values": values}
+    # 012 FR-AGT-REV-04: the requester's Done is the sign-off.
+    approved = outcomes.is_approval(task.row, actor.user.id)
+    if approved:
+        op["action"] = APPROVED
+    result = store._apply_closing(actor.as_rpc(), [op], following)
     written = result[0]["row"]
     _notices(actor, task.me, task.row, written)
+    if approved:
+        _tell(written, "approved", written["assignee_id"], actor.user.id)
+    return _after_write(actor, task, written, spawned=result[1]["row"] if following else None)
+
+
+def approve_as_agent(actor: TaskActor, task_id: str, *, expect_updated_at: str) -> dict:
+    """012 FR-AGT-AUTO-01, -04 — the agent's approval: `complete_task`'s
+    write, by the requester as the actor kind `agent`, only if the task is
+    as it was read (`expect_updated_at`), audited `task.auto_approved`; the
+    assignee is told it was the task agent. 080 lets this write change only
+    what an approval changes, and insert a recurring task's next occurrence
+    and its links."""
+    assert actor.kind == "agent"
+    task = _load(actor, task_id)
+    _may_change(task, {"status"})
+    values = rules.status_values("done", task.row["status"], _now())
+    values.update(delegation.accepting(task.row, actor.user.id, _now().isoformat()))
+    values.update(outcomes.withdrawn(task.row, values))
+    following = _next_occurrence(actor, task, {**task.row, **values})
+    if following:
+        values["recurrence_spawned"] = True
+    op: dict[str, Any] = {
+        "op": "update",
+        "table": "tasks",
+        "id": task_id,
+        "values": values,
+        "action": AUTO_APPROVED,
+        "expect_updated_at": expect_updated_at,
+    }
+    result = store._apply_closing(actor.as_rpc(), [op], following)
+    written = result[0]["row"]
+    _tell(written, "approved", written["assignee_id"], agent.AGENT)
     return _after_write(actor, task, written, spawned=result[1]["row"] if following else None)
 
 
@@ -678,6 +832,9 @@ def add_link(actor: TaskActor, task_id: str, link: TaskLinkIn) -> dict:
         if ws_id is not None and found != ws_id:
             raise TaskRefused(422, TWO_WORKSPACES)
         if ws_id is None:
+            if task.row.get("outcome"):
+                # 012 FR-AGT-OUT-03: a CRM task carries no outcome.
+                raise TaskRefused(422, outcomes.UNLINK_FIRST)
             if task.facts.project_id is not None:
                 workspace = next(iter(store.get_workspaces([found])), None)
                 if not (workspace or {}).get("tva_linked"):
@@ -810,6 +967,9 @@ def hand_back(actor: TaskActor, task_id: str, note: str) -> dict:
         values = delegation.hand_back_plan(task.row, actor.user.id)
     except ValueError as exc:
         raise TaskRefused(403, str(exc)) from None
+    if task.row.get("submitted_at"):
+        # 012 FR-AGT-REV-06.
+        raise TaskRefused(422, outcomes.WAITING_SIGN_OFF)
     _check_person(
         values["assignee_id"],
         actor.user.id,
@@ -840,6 +1000,257 @@ def hand_back(actor: TaskActor, task_id: str, note: str) -> dict:
     return _after_write(actor, task, written)
 
 
+# ---------------------------------------------------------------------------
+# Sign-off — spec 012 contracts §3; FR-AGT-REV-02 to -05, FR-AGT-MSG-01, -02
+# ---------------------------------------------------------------------------
+
+
+def _tell(written: dict[str, Any], event: str, recipient_id: str | None, by: str) -> None:
+    """FR-AGT-MSG-01, -02, -04 — one sign-off message, whatever the actor's
+    phase (the task carries an outcome only because its requester switched
+    that on), naming `by`, the person who acted."""
+    if recipient_id:
+        notices.enqueue(written["id"], event, recipient_id, str(written["updated_at"]), by=by)
+
+
+def _note_op(actor: TaskActor, task: _Loaded, note: str, kind: str) -> dict[str, Any]:
+    return {
+        "op": "insert",
+        "table": "task_comments",
+        "values": {
+            "task_id": task.row["id"],
+            "workspace_id": task.row.get("workspace_id"),
+            "author_id": actor.user.id,
+            "body": note,
+            "kind": kind,
+        },
+    }
+
+
+def submit_task(actor: TaskActor, task_id: str, note: str) -> dict:
+    """012 contracts §3 `POST /tasks/{id}/submit` — the assignee of a task
+    that needs sign-off says what was done: the note is kept as an
+    `evidence` comment, the task waits on its requester, and the requester
+    is told (FR-AGT-REV-02, -03)."""
+    task = _load(actor, task_id)
+    requester = _requester(task.row)
+    why = outcomes.submit_refusal(task.row, actor.user.id, requester is not None)
+    if why:
+        raise TaskRefused(*why)
+    now = _now()
+    values = {
+        **rules.status_values("waiting", task.row["status"], now),
+        "waiting_on_id": task.row["created_by"],
+        "waiting_on_text": (requester or {}).get("display_name") or "the person who asked",
+        "submitted_at": now.isoformat(),
+        **delegation.accepting(task.row, actor.user.id, now.isoformat()),
+    }
+    result = store.apply(
+        actor.as_rpc(),
+        [
+            _note_op(actor, task, note, "evidence"),
+            {
+                "op": "update",
+                "table": "tasks",
+                "id": task_id,
+                "values": values,
+                "action": SUBMITTED,
+            },
+        ],
+    )
+    evidence, written = result[0]["row"], result[1]["row"]
+    _tell(written, "submitted", written["created_by"], actor.user.id)
+    _queue_reading(written, evidence["id"], requester)
+    return _after_write(actor, task, written)
+
+
+def _queue_reading(
+    written: dict[str, Any], evidence_id: str, requester: dict[str, Any] | None
+) -> None:
+    """012 FR-AGT-AI-02 — Claude reads a submission's evidence when it is on
+    and the requester is active at level 5 (FR-AGT-ROLL-02); once per
+    submission."""
+    if requester is None or not store.switches().ai:
+        return
+    if rollout.level_for(requester, store.default_level()) < outcomes.LEVEL:
+        return
+    try:
+        claimed = store.claim_verdict(
+            written["id"], written["submitted_at"], evidence_id, str(written["updated_at"])
+        )
+    except Exception as exc:
+        logger.warning(
+            '{"event": "task_ai_verdict_not_queued", "task_id": "%s", "error": "%s", '
+            '"impact": "the submission stands; Claude does not read it"}',
+            written["id"],
+            type(exc).__name__,
+        )
+        return
+    if claimed is not None:
+        from app.services.dispatch import fire_and_forget
+        from app.tasks import task_ai
+
+        fire_and_forget(task_ai.task_verdict, claimed["id"], label="tasks:verdict")
+
+
+def send_back(actor: TaskActor, task_id: str, note: str) -> dict:
+    """012 contracts §3 `POST /tasks/{id}/send-back` — the requester returns
+    a submitted task: the note is kept as a `sent_back` comment, the task is
+    Open again with nothing submitted, and the assignee is told
+    (FR-AGT-REV-05)."""
+    task = _load(actor, task_id)
+    why = outcomes.send_back_refusal(task.row, actor.user.id)
+    if why:
+        raise TaskRefused(*why)
+    values = {
+        **rules.status_values("open", task.row["status"], _now()),
+        "waiting_on_id": None,
+        "waiting_on_text": None,
+        "submitted_at": None,
+    }
+    written = store.apply(
+        actor.as_rpc(),
+        [
+            _note_op(actor, task, note, "sent_back"),
+            {
+                "op": "update",
+                "table": "tasks",
+                "id": task_id,
+                "values": values,
+                "action": SENT_BACK,
+            },
+        ],
+    )[1]["row"]
+    _tell(written, "sent_back", written["assignee_id"], actor.user.id)
+    return _after_write(actor, task, written)
+
+
+def answer_checkin(
+    actor: TaskActor,
+    task_id: str,
+    answer: str,
+    note: str | None,
+    due_on: date | None,
+    *,
+    followup_id: str | None = None,
+) -> dict:
+    """012 contracts §7.4, §7.5 — the person a check-in was sent to answers
+    it, once: the answer is kept as a `checkin` comment by them and the task
+    is unchanged (FR-AGT-FOL-03, -11). On the web the reader's own open
+    check-in is answered; from Slack, the one pressed (`followup_id`)."""
+    task = _load(actor, task_id)
+    if followup_id is not None:
+        followup = store.get_followup(followup_id)
+        if followup is None or followup["task_id"] != task_id:
+            raise TaskRefused(404, NO_SUCH_TASK)
+    else:
+        followup = store.open_followup(task_id, actor.user.id)
+        if followup is None:
+            raise TaskRefused(422, agent.NO_CHECKIN)
+    why = agent.answer_refusal(
+        followup, task.row, actor.user.id, answer, note, due_on, _today(actor)
+    )
+    if why:
+        raise TaskRefused(*why)
+    if not store.answer_followup(
+        followup["id"],
+        actor.user.id,
+        answer,
+        note,
+        due_on.isoformat() if due_on is not None else None,
+    ):
+        raise TaskRefused(422, agent.ANSWERED)
+    try:
+        written = store.apply(
+            actor.as_rpc(),
+            [_note_op(actor, task, agent.answer_text(answer, note, due_on), "checkin")],
+        )[0]["row"]
+    except Exception:
+        store.unanswer_followup(followup["id"])
+        raise
+    store.set_followup_comment(followup["id"], written["id"])
+    logger.info(
+        '{"event": "task_checkin_answered", "followup_id": "%s", "task_id": "%s", '
+        '"answer": "%s", "channel": "%s"}',
+        followup["id"],
+        task_id,
+        answer,
+        actor.channel,
+    )
+    return present.present(task.me, [task.row], today=_today(actor))[0]
+
+
+def checkin_for(me: visibility.Viewer, row: dict[str, Any]) -> dict[str, Any] | None:
+    """012 contracts §7.3 — the reader's open check-in on the task, while it
+    is open and they are still its assignee; None otherwise."""
+    if row.get("status") not in rules.OPEN or row.get("assignee_id") != me.id:
+        return None
+    followup = store.open_followup(row["id"], me.id)
+    if followup is None:
+        return None
+    return {
+        "id": followup["id"],
+        "asked_at": followup["asked_at"],
+        "rule": followup["rule"],
+        "why": agent.RULE_LABEL[followup["rule"]],
+    }
+
+
+def request_draft(actor: TaskActor, task_id: str) -> dict[str, Any]:
+    """012 contracts §8.3 `POST /tasks/{id}/draft-outcome` — queues Claude's
+    draft of an outcome and criteria for someone who may set them; while one
+    of this task for them is queued, that one is named and nothing more is
+    queued (FR-AGT-AI-01, -05, -06)."""
+    task = _load(actor, task_id)
+    why = ai_rules.draft_refusal(task.row, actor.user.id, task.me.tasks_level, store.switches())
+    if why:
+        raise TaskRefused(*why)
+    try:
+        ai_budget.gate()
+    except ai_budget.Skipped as exc:
+        raise TaskRefused(422, exc.sentence) from None
+    draft, new = store.create_draft(task_id, actor.user.id)
+    if new:
+        from app.services.dispatch import fire_and_forget
+        from app.tasks import task_ai
+
+        fire_and_forget(task_ai.task_draft, draft["id"], label="tasks:draft")
+    return {"draft_id": draft["id"], "status": "queued"}
+
+
+def read_draft(actor: TaskActor, task_id: str, draft_id: str) -> dict[str, Any]:
+    """012 contracts §8.4 — the caller's own draft of this task."""
+    _load(actor, task_id)
+    draft = store.get_draft(draft_id)
+    if draft is None or draft["task_id"] != task_id or draft["requested_by"] != actor.user.id:
+        raise TaskRefused(404, NO_SUCH_DRAFT)
+    return {
+        "status": draft["status"],
+        "outcome": draft.get("outcome"),
+        "criteria": list(draft.get("criteria") or []),
+        "error": draft.get("error_public"),
+    }
+
+
+def verdict_for(me: visibility.Viewer, row: dict[str, Any]) -> dict[str, Any] | None:
+    """012 contracts §8.2 — Claude's reading of the task's current
+    submission, for a reader who already may see the task; None when it is
+    not submitted, has no reading, or Claude is off (FR-AGT-AI-06)."""
+    if not row.get("submitted_at") or not store.switches().ai:
+        return None
+    found = store.get_verdict(row["id"], row["submitted_at"])
+    return ai_rules.present_verdict(found, row) if found else None
+
+
+def sign_off_notes(me: visibility.Viewer, row: dict[str, Any]) -> list[dict[str, Any]]:
+    """012 FR-AGT-REV-10 — the submit and send-back notes of a task with an
+    outcome, oldest first, for a reader who already may see the task."""
+    if not row.get("outcome"):
+        return []
+    found = [c for c in store.list_comments(row["id"]) if c["kind"] in outcomes.NOTE_KINDS]
+    return _comment_out(me, found)
+
+
 def _comment_out(me: visibility.Viewer, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     names = {
         p["id"]: p["display_name"]
@@ -852,7 +1263,7 @@ def _comment_out(me: visibility.Viewer, rows: list[dict[str, Any]]) -> list[dict
             "body": r["body"],
             "kind": r["kind"],
             "created_at": r["created_at"],
-            "may_delete": r["author_id"] == me.id,
+            "may_delete": r["author_id"] == me.id and r["kind"] not in outcomes.NOTE_KINDS,
         }
         for r in rows
     ]
@@ -894,11 +1305,14 @@ def add_comment(actor: TaskActor, task_id: str, body: str) -> dict[str, Any]:
 
 def delete_comment(actor: TaskActor, task_id: str, comment_id: str) -> dict:
     """Contracts §2 `DELETE /tasks/{id}/comments/{comment_id}` — by its
-    author only (FR-TASK-DEL-04)."""
+    author only (FR-TASK-DEL-04), and never a sign-off note (012
+    FR-AGT-REV-11)."""
     _load(actor, task_id)
     comment = store.get_comment(comment_id)
     if comment is None or comment["task_id"] != task_id or comment.get("deleted_at"):
         raise TaskRefused(404, NO_SUCH_COMMENT)
+    if comment["kind"] in outcomes.NOTE_KINDS:
+        raise TaskRefused(422, ai_rules.NOTE_KEPT)
     if comment["author_id"] != actor.user.id:
         raise TaskRefused(403, COMMENT_AUTHOR)
     _write(actor, {"op": "soft_delete", "table": "task_comments", "id": comment_id})

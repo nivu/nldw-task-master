@@ -23,7 +23,9 @@ project panel and the brief (S2b), where the shared task is Chitra's
 "nudge?". Phase 3 is on as well, so the starter templates answer them (S3b),
 and phase 4 (S4b): Chitra also holds an inbox item and a transcribed voice
 note, both hers alone (FR-TASK-INBOX-01, FR-TASK-VOICE-05), so the inbox,
-review and voice routes and `inbox_add` answer them too.
+review and voice routes and `inbox_add` answer them too. Spec 012 S3:
+Chitra has asked for a draft of each of her tasks, read by her alone; S4:
+she has a goal with its proposals ready, read and handled by her alone.
 Each of the ten account kinds of FR-TASK-VIS-06 — a TVA admin,
 a manager, the owner, the creator's TVA lead, a CRM workspace Admin, a
 Viewer, a `crm_only` account, the former assignee, the Waiting-on person
@@ -85,7 +87,7 @@ from app.mcp.server import ToolError
 from app.tasks import task_jobs
 
 TASKS = "/api/v1/tasks"
-MARKS = ("zqxpriv", "zqxshared", "zqxhanded", "zqxtrash", "zqxinbox", "zqxvoice")
+MARKS = ("zqxpriv", "zqxshared", "zqxhanded", "zqxtrash", "zqxinbox", "zqxvoice", "zqxgoal")
 #: FR-TASK-VIS-06's ten account kinds, by `tasks_fake.ID` key.
 TEN = (
     "outsider",  # a TVA admin
@@ -211,6 +213,25 @@ class Sweep:
         del w.fake.rows["crm_memberships"][w.removed["id"]]
         self.targets = [self.private, self.shared, self.handed, self.trashed]
         self.ids = [t["id"] for t in self.targets]
+        # 012 S3: a draft of Chitra's on each task, asked for by her alone.
+        self.drafts = {i: w.fake.tasks.create_draft(i, ID["creator"])[0]["id"] for i in self.ids}
+        # 012 S4: Chitra's goal and its proposals, hers alone.
+        goal = w.fake.tasks.create_goal(ID["creator"], "Zqxgoal launch the cohort")
+        w.fake.rows["task_goals"][goal["id"]].update(
+            status="ready",
+            candidates=[
+                {
+                    "index": n,
+                    "title": f"Zqxgoal step {n}",
+                    "outcome": "Zqxgoal done",
+                    "criteria": ["Zqxgoal checked"],
+                    "assignee_id": ID["assignee"],
+                    "handled": False,
+                }
+                for n in (0, 1)
+            ],
+        )
+        self.goal_id = goal["id"]
         # S4b: Chitra's inbox item and voice note.
         r = w.call(
             "creator",
@@ -225,7 +246,7 @@ class Sweep:
         assert r.status_code == 202, r.text
         self.upload_id = r.json()["upload_id"]
         task_jobs.transcribe_voice(self.upload_id)
-        self.private_ids = [self.inbox_id, self.upload_id]
+        self.private_ids = [self.inbox_id, self.upload_id, self.goal_id]
 
     def _as(self, who: str, method: str, task: dict, **kwargs: Any) -> None:
         r = self.w.call(who, method, f"/{task['id']}", **kwargs)
@@ -235,10 +256,12 @@ class Sweep:
         return {i: dict(self.w.tasks[i]) for i in self.ids}
 
     def private_rows(self) -> list[dict[str, Any]]:
-        """Chitra's inbox item and voice note, as stored (S4b)."""
+        """Chitra's inbox item and voice note, as stored (S4b), and her goal
+        (012 S4)."""
         return [
             copy.deepcopy(self.w.fake.rows["inbox_items"][self.inbox_id]),
             copy.deepcopy(self.voice.rows[self.upload_id]),
+            copy.deepcopy(self.w.fake.rows["task_goals"][self.goal_id]),
         ]
 
 
@@ -382,6 +405,43 @@ FIXTURES: dict[tuple[str, str], Callable[[Sweep, str], list[Answer]]] = {
     ("POST", f"{TASKS}/{{id}}/hand-back"): lambda s, who: _each(
         s, who, "POST", "/hand-back", json={"note": "x"}
     ),
+    # 012 S1 (NFR-AGT-03).
+    ("POST", f"{TASKS}/{{id}}/submit"): lambda s, who: _each(
+        s, who, "POST", "/submit", json={"note": "Done, see the folder"}
+    ),
+    ("POST", f"{TASKS}/{{id}}/send-back"): lambda s, who: _each(
+        s, who, "POST", "/send-back", json={"note": "Add the date"}
+    ),
+    # 012 S2 (NFR-AGT-03).
+    ("POST", f"{TASKS}/{{id}}/checkin"): lambda s, who: _each(
+        s, who, "POST", "/checkin", json={"answer": "on_track"}
+    ),
+    # 012 S3 (NFR-AGT-03).
+    ("POST", f"{TASKS}/{{id}}/draft-outcome"): lambda s, who: _each(
+        s, who, "POST", "/draft-outcome"
+    ),
+    ("GET", f"{TASKS}/{{id}}/draft-outcome/{{draft_id}}"): lambda s, who: [
+        _http(s, who, "GET", f"{TASKS}/{i}/draft-outcome/{s.drafts[i]}", must_404=True)
+        for i in s.ids
+    ],
+    # 012 S4 (NFR-AGT-03): Chitra's goal is hers alone.
+    ("POST", f"{TASKS}/goals"): lambda s, who: [
+        _http(s, who, "POST", f"{TASKS}/goals", json={"goal": "x"})
+    ],
+    ("GET", f"{TASKS}/goals/{{goal_id}}"): lambda s, who: [
+        _http(s, who, "GET", f"{TASKS}/goals/{i}", must_404=True) for i in (s.goal_id, uuid.uuid4())
+    ],
+    ("POST", f"{TASKS}/goals/{{goal_id}}/confirm"): lambda s, who: [
+        _http(s, who, "POST", f"{TASKS}/goals/{s.goal_id}/confirm", json=body, must_404=True)
+        for body in (
+            {"index": 0},
+            {"index": 1, "draft": {"title": "x", "outcome": "y", "criteria": []}},
+        )
+    ],
+    ("POST", f"{TASKS}/goals/{{goal_id}}/drop"): lambda s, who: [
+        _http(s, who, "POST", f"{TASKS}/goals/{s.goal_id}/drop", json={"index": i}, must_404=True)
+        for i in (0, 1)
+    ],
     ("GET", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(s, who, "GET", "/comments"),
     ("POST", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(
         s, who, "POST", "/comments", json={"body": "x"}
@@ -410,6 +470,13 @@ FIXTURES: dict[tuple[str, str], Callable[[Sweep, str], list[Answer]]] = {
     ],
     ("tool", "task_complete"): lambda s, who: [
         _tool(task_tools.task_complete(Ctx(who), i)) for i in s.ids
+    ],
+    # 012 S2 (FR-AGT-FOL-09, NFR-AGT-03).
+    ("tool", "task_submit"): lambda s, who: [
+        _tool(task_tools.task_submit(Ctx(who), i, "x")) for i in s.ids
+    ],
+    ("tool", "task_send_back"): lambda s, who: [
+        _tool(task_tools.task_send_back(Ctx(who), i, "x")) for i in s.ids
     ],
     ("tool", "inbox_add"): lambda s, who: [_tool(task_tools.inbox_add(Ctx(who), "idea", "x"))],
     # -- existing routes and tools that read tasks ------------------------
@@ -572,6 +639,8 @@ class TestTheTenAccounts:
         assert "zqxinbox" in review.lower()
         r = sweep.w.call("creator", "GET", f"/voice/{sweep.upload_id}")
         assert "zqxvoice" in r.text.lower()
+        r = sweep.w.call("creator", "GET", f"/goals/{sweep.goal_id}")
+        assert "zqxgoal" in r.text.lower()
 
 
 #: FR-TASK-VIS-06's two tasks: the attribute of `Sweep` and its marker.

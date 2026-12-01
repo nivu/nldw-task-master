@@ -182,8 +182,12 @@ class TestQueues:
         assert router.route({}, "crm.recompute_flags")["queue"].name == "celery"
 
     def test_jobs_no_api_module_imports_the_claude_client(self):
+        # Spec 012 S3 (S3-R5, FR-AGT-AI-03): the tasks' wrapper too, and the
+        # task service, which the API loads, imports none of the three.
+        claude_modules = ("app.services.crm.claude", "app.services.crm.ai", "app.services.tasks.ai")
+        paths = [*sorted((APP / "api").rglob("*.py")), APP / "domain" / "tasks" / "service.py"]
         offenders = []
-        for path in sorted((APP / "api").rglob("*.py")):
+        for path in paths:
             tree = ast.parse(path.read_text(), filename=str(path))
             for node in ast.walk(tree):
                 names: list[str] = []
@@ -191,7 +195,7 @@ class TestQueues:
                     names = [a.name for a in node.names]
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
-                if any(n in ("app.services.crm.claude", "app.services.crm.ai") for n in names):
+                if any(n in claude_modules for n in names):
                     offenders.append(str(path.relative_to(APP)))
         assert offenders == []
 

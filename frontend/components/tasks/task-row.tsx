@@ -4,6 +4,7 @@ import { useDraggable } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { TaskBucket, TaskOut } from "@/lib/api/task-types";
 import { BUCKET_LABEL, dueText, overdueText, SECTIONS } from "@/lib/tasks/labels";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,9 @@ import { cn } from "@/lib/utils";
  * menu), and changes its bucket only (FR-TASK-LIST-04). Overdue and
  * priority are said in words, never by colour alone. A task someone else
  * gave the reader shows "New" until they act on it (FR-TASK-DEL-02).
+ * A task that needs sign-off (spec 012 FR-AGT-REV-03) shows Submit, which
+ * opens the panel, in place of the box — unless the reader is the one who
+ * signs it off, for whom the box is Approve.
  */
 
 /** A native select with the visible focus ring every control here has. */
@@ -70,7 +74,19 @@ export function TaskRow({
           <GripVertical className="size-4" />
         </button>
       )}
-      {!closed && onComplete && (
+      {!closed && onComplete && task.sign_off.needed && !task.sign_off.may.approve && (
+        <Button
+          size="xs"
+          variant="outline"
+          className="mt-1 shrink-0"
+          aria-label={`Submit ${task.title} for sign-off`}
+          disabled={!task.sign_off.may.submit}
+          onClick={() => onOpen(task)}
+        >
+          {task.sign_off.submitted_at ? "Submitted" : "Submit"}
+        </Button>
+      )}
+      {!closed && onComplete && !(task.sign_off.needed && !task.sign_off.may.approve) && (
         <input
           type="checkbox"
           className={cn("mt-1.5 h-4 w-4 shrink-0", FOCUS_CLASS)}

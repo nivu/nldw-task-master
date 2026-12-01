@@ -111,7 +111,7 @@ the decisions.
 
 | ID | Principle |
 |---|---|
-| P-1 | **AI suggests, a person approves.** AI output is stored only in an AI-labelled place (a summary, an enriched value, an AI field) or as a Review Queue item. |
+| P-1 | **AI suggests, a person approves.** AI output is stored only in an AI-labelled place (a summary, an enriched value, an AI field) or as a Review Queue item. *Amended 1 December 2026 by `012` FR-AGT-CHG-08: the task agent approves a task its requester marked routine, when Claude reads every check of its outcome as met (`012` FR-AGT-AUTO-01, -05); the approval is audited with the actor kind `agent`.* |
 | P-2 | **Provenance on every AI value**: source kind (email thread, meeting, enrichment, AI field, rule), model, generated at, and a link to the source record. The UI shows an "AI" marker; hovering or focusing it shows the source. |
 | P-3 | **No raw text at rest.** Email bodies, transcripts and web pages are read in memory by a worker and discarded. They never reach the database, Storage, logs, the Celery queue or result backend, a job-run record or an error message. Only generated output is stored. |
 | P-4 | **One server-side Claude client**, Nunnari's own key, with a monthly budget per workspace (C4). No key in the browser. |

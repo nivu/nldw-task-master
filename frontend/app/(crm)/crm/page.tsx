@@ -15,7 +15,12 @@ import type { Me } from "@/lib/api/types";
  * Sends the person to the workspace they used last. Someone with no
  * membership is told so: a staff member is offered TVA, and nothing of any
  * workspace is shown (FR-CRM-UI-03).
+ *
+ * Spec 012 FR-AGT-FOL-11: `/crm?task=<id>`, the task agent's link for a
+ * CRM-only person, goes on to that workspace's My Tasks with the task open.
  */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export default function CrmHome() {
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
@@ -27,7 +32,10 @@ export default function CrmHome() {
       .then((workspaces) => {
         const last = workspaces.find((w) => w.last_used) ?? workspaces[0];
         if (last) {
-          router.replace(`/crm/${last.key}`);
+          const task = new URLSearchParams(window.location.search).get("task");
+          router.replace(
+            task && UUID.test(task) ? `/crm/${last.key}/my-tasks?task=${task}` : `/crm/${last.key}`
+          );
           return;
         }
         setNone(true);
