@@ -396,8 +396,8 @@ True when `tasks_ai` is on, the reader may set the outcome
 }
 ```
 
-Set while the task is submitted and a reading of that submission exists, for
-everyone who can see the task. `criterion` is the outcome itself when the task
+Set while the task is submitted, `tasks_ai` is on and a reading of that
+submission exists, for everyone who can see the task (FR-AGT-AI-06). `criterion` is the outcome itself when the task
 has no criteria.
 
 ### 8.3 `POST /tasks/{id}/draft-outcome` — `backend/app/api/tasks/drafts.py` (new)

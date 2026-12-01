@@ -212,6 +212,7 @@ class TestState:
                 "approve": False,
                 "send_back": False,
                 "set_follow": False,
+                "draft": False,
             },
         }
 
@@ -222,6 +223,7 @@ class TestState:
             "approve": True,
             "send_back": False,
             "set_follow": False,
+            "draft": False,
         }
         assert outcomes.state(task(**SUBMITTED), NAV, 5, True)["may"] == {
             "set_outcome": False,
@@ -229,6 +231,7 @@ class TestState:
             "approve": True,
             "send_back": True,
             "set_follow": False,
+            "draft": False,
         }
 
     def test_a_bystander_may_do_nothing(self):
@@ -288,7 +291,7 @@ class TestFollows:
         assert outcomes.follow_refusal(task(status="done"), NAV) is None
 
     def test_the_switch_keys(self):
-        assert outcomes.SWITCH_KEYS == ("tasks_agent_followups",)
+        assert outcomes.SWITCH_KEYS == ("tasks_agent_followups", "tasks_ai")
         assert outcomes.OFF == outcomes.Switches(followups=False, ai=False, approvals=False)
 
 

@@ -9,7 +9,7 @@ request model forbids extra fields.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -208,3 +208,33 @@ class VoiceDropIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     index: int = Field(ge=0)
+
+
+# ---------------------------------------------------------------------------
+# Spec 012 S3 — what Claude must answer (contracts §8.7; plan §13.3)
+# ---------------------------------------------------------------------------
+
+
+class TaskDraftOutput(BaseModel):
+    """FR-AGT-AI-01 — a drafted outcome and up to five criteria."""
+
+    model_config = ConfigDict(extra="forbid")
+    outcome: str = Field(min_length=1, max_length=500)
+    criteria: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(max_length=5)
+
+
+class TaskVerdictItem(BaseModel):
+    """FR-AGT-AI-02 — one check's result, by the check's index."""
+
+    model_config = ConfigDict(extra="forbid")
+    index: int = Field(ge=0, le=4)
+    result: Literal["met", "not_met", "cannot_tell"]
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class TaskVerdictOutput(BaseModel):
+    """FR-AGT-AI-02 — one result per check; indexes other than exactly
+    0 … n-1 are an invalid answer (`ai_rules.verdict_results`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    results: list[TaskVerdictItem] = Field(min_length=1, max_length=5)

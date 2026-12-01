@@ -108,6 +108,7 @@ class TestSettingAnOutcome:
                 "approve": True,
                 "send_back": False,
                 "set_follow": False,
+                "draft": False,
             },
         }
 
@@ -121,6 +122,7 @@ class TestSettingAnOutcome:
             "approve": False,
             "send_back": False,
             "set_follow": False,
+            "draft": False,
         }
         assert seen["sign_off_notes"] == []
 
@@ -542,3 +544,68 @@ class TestRecurring:
         assert (following["waiting_on_id"], following["waiting_on_text"]) == (None, None)
         seen = _ok(world.call("assignee", "GET", f"/{following['id']}"))
         assert seen["sign_off"]["may"]["submit"] is True
+
+
+# ---------------------------------------------------------------------------
+# FR-AGT-REV-11 (012 S3) — a sign-off note is kept
+# ---------------------------------------------------------------------------
+
+
+class TestNotesKept:
+    """Contracts §8.5: after the 404, before the author check. Arun has
+    phase 2, which the comment routes need."""
+
+    @pytest.fixture(autouse=True)
+    def _phase_2(self, world):
+        world.fake.profiles[ID["assignee"]]["tasks_level"] = 2
+
+    def _note(self, world: TaskWorld, task: dict, kind: str) -> str:
+        [note] = [c for c in world.fake.rows["task_comments"].values() if c["kind"] == kind]
+        assert note["task_id"] == task["id"]
+        return note["id"]
+
+    @pytest.mark.parametrize(
+        ("author", "kind"), [("assignee", "evidence"), ("creator", "sent_back")]
+    )
+    def test_its_author_cannot_delete_it(self, world, author, kind):
+        task = _submitted(world)
+        if kind == "sent_back":
+            _ok(world.call("creator", "POST", f"/{task['id']}/send-back", json={"note": "Date?"}))
+        note = self._note(world, task, kind)
+        r = world.call(author, "DELETE", f"/{task['id']}/comments/{note}")
+        assert _detail(r) == (422, "A sign-off note cannot be deleted.")
+        assert not world.fake.rows["task_comments"][note].get("deleted_at")
+
+    def test_no_delete_is_offered_on_it(self, world):
+        task = _submitted(world)
+        _ok(world.call("creator", "POST", f"/{task['id']}/send-back", json={"note": "Date?"}))
+        r = world.call("assignee", "POST", f"/{task['id']}/comments", json={"body": "Also"})
+        _ok(r)
+        for author in ("assignee", "creator"):
+            listed = _ok(world.call(author, "GET", f"/{task['id']}/comments"))
+            notes = _ok(world.call(author, "GET", f"/{task['id']}"))["sign_off_notes"]
+            mine = [c for c in listed + notes if c["author"]["id"] == ID[author]]
+            assert {(c["kind"], c["may_delete"]) for c in mine} == (
+                {("evidence", False), ("comment", True)}
+                if author == "assignee"
+                else {("sent_back", False)}
+            )
+
+    def test_nor_anyone_else(self, world):
+        task = _submitted(world)
+        note = self._note(world, task, "evidence")
+        r = world.call("creator", "DELETE", f"/{task['id']}/comments/{note}")
+        assert _detail(r) == (422, "A sign-off note cannot be deleted.")
+
+    def test_a_plain_comment_is_still_deleted_by_its_author(self, world):
+        task = _submitted(world)
+        r = world.call("assignee", "POST", f"/{task['id']}/comments", json={"body": "Also"})
+        comment = _ok(r)["id"]
+        assert _ok(world.call("assignee", "DELETE", f"/{task['id']}/comments/{comment}")) == {
+            "deleted": True
+        }
+
+    def test_a_missing_comment_is_404_first(self, world):
+        task = _submitted(world)
+        r = world.call("creator", "DELETE", f"/{task['id']}/comments/{task['id']}")
+        assert _detail(r) == (404, "No such comment.")

@@ -98,7 +98,31 @@ export interface TaskSignOff {
     approve: boolean;
     send_back: boolean;
     set_follow: boolean;
+    /** Spec 012 FR-AGT-AI-01: "Draft with Claude" is offered. */
+    draft: boolean;
   };
+}
+
+/** Spec 012 contracts §8.2 — Claude's reading of the current submission. */
+export interface TaskVerdict {
+  status: "queued" | "done" | "failed" | "skipped";
+  model: string | null;
+  generated_at: string | null;
+  results: {
+    criterion: string;
+    result: "met" | "not_met" | "cannot_tell";
+    label: string;
+    reason: string;
+  }[];
+  error: string | null;
+}
+
+/** Spec 012 contracts §8.4 — GET /tasks/{id}/draft-outcome/{draft_id}. */
+export interface TaskDraft {
+  status: "queued" | "done" | "failed" | "skipped";
+  outcome: string | null;
+  criteria: string[];
+  error: string | null;
 }
 
 /** Spec 012 contracts §7.3 — the reader's open check-in on the task. */
@@ -162,6 +186,8 @@ export interface TaskDetail extends TaskOut {
   sign_off_notes: TaskComment[];
   /** Spec 012 FR-AGT-FOL-11: set only for the person it was asked of. */
   checkin: TaskCheckin | null;
+  /** Spec 012 FR-AGT-AI-02, -06: null unless submitted with tasks_ai on. */
+  verdict: TaskVerdict | null;
 }
 
 /** GET /tasks — My Tasks. */

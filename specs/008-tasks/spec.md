@@ -80,7 +80,7 @@ Three facts about the code shape every decision below:
 - A project-management tool: no boards, Gantt charts, time estimates, story points, or subtasks deeper than one level.
 - Measuring people. No productivity score, leaderboard, count of tasks per person on any team-facing page, or hours or cost on a task. **One existing exception stays**: the CRM dashboard's Activity panel (`007`, completed tasks per owner per week) keeps counting the workspace's CRM tasks as today. Tasks with no workspace (personal tasks and project tasks with no CRM link) never count there or anywhere else.
 - Sync with Google Sheets, ClickUp or Apple Notes. Apple Notes content is moved by hand or pasted into quick add.
-- AI in quick add or voice splitting. Quick add uses fixed rules (T7), and so does splitting a voice note into candidates (TP-22); the only outside service is speech-to-text in phase 4 (T10).
+- AI in quick add or voice splitting. Quick add uses fixed rules (T7), and so does splitting a voice note into candidates (TP-22); the only outside service is speech-to-text in phase 4 (T10). *Amended 1 December 2026 by `012` FR-AGT-CHG-07: quick add and voice splitting stay rule-based, but Claude reads the text of a task that has an outcome, or is getting one at its requester's request.*
 
 ---
 
@@ -373,7 +373,7 @@ and priority labels are fixed in code (FR-TASK-CHG-11).
 | FR-TASK-DEL-01 | Assigning a task to someone else MUST send them one message through the portal's existing channel (`notify.deliver`, Slack DM and email) (TQ-12). On a CRM task the existing in-app bell notice (`007` FR-CRM-NOTIF-01) is kept too. A person's own assignment to themselves sends nothing. |
 | FR-TASK-DEL-02 | A task assigned by someone else shows as **New** in the assignee's My Tasks until they accept it, comment on it, change it or complete it. |
 | FR-TASK-DEL-03 | The assignee MAY comment, complete, or **hand it back** with a note: the assignee becomes the creator again and the note is kept as a comment. |
-| FR-TASK-DEL-04 | Comments are short texts on a task (at most 2,000 characters), visible to whoever may see the task, audited, never edited, deletable by their author. |
+| FR-TASK-DEL-04 | Comments are short texts on a task (at most 2,000 characters), visible to whoever may see the task, audited, never edited, deletable by their author. *Amended 1 December 2026 by `012` FR-AGT-CHG-10: not a sign-off note (`012` FR-AGT-REV-11).* |
 | FR-TASK-DEL-05 | The creator MUST be told, through the same channel, when someone else completes or hands back their task. *Amended 1 December 2026 by `012` FR-AGT-CHG-03: on a task that needs sign-off the creator is told when it is submitted, and the assignee when it is approved or sent back.* |
 | FR-TASK-DEL-06 | Setting status Waiting MUST require Waiting on. The person named in Waiting on MUST be someone the caller may assign (as `@name` in FR-TASK-ADD-03), and gains no sight of the task (§3.1). A waiting task untouched for N days (default 5, each person may change it, 1–30) MUST appear in the creator's morning brief as "nudge?". |
 | FR-TASK-DEL-07 | Messages carry only ids in the job queue; the text is built when sent (as today's notification jobs). Each is sent once (a sent marker per task and event). |
@@ -602,7 +602,7 @@ written on 18 October 2026.
 | **T4** | Privacy enforcement | Supabase RLS, RLS test | **Portal pattern**: RLS on, no policy, no browser grant; one backend visibility function for every route and tool; a test that no one else, admins included, can fetch a private task through any route or tool. | Changed: backend, not RLS |
 | **T5** | Shared visibility | Visible when linked to a shared record | **CRM-linked: every workspace member** (as today). **Project-linked: whoever can see the project.** | Made concrete |
 | **T6** | CRM-only people | Unstated | **They use My Tasks; no day-log suggestions.** | Added |
-| **T7** | Quick-add parsing | "Light parsing" | **Fixed rules, no AI; preview before save; asks on ambiguous dates.** | Made concrete |
+| **T7** | Quick-add parsing | "Light parsing" | **Fixed rules, no AI; preview before save; asks on ambiguous dates.** | Made concrete *Amended 1 December 2026 by `012` FR-AGT-CHG-07: quick add and voice splitting stay rule-based, but Claude reads the text of a task that has an outcome, or is getting one at its requester's request.* |
 | **T8** | Life OS import | Sheet import, dry run then real run | **Owner uploads a CSV export; dry run and real run as the CRM import; owners must already have accounts; unmatched owners reported.** | Transport fixed |
 | **T9** | Recurrence engine | rrule | **`python-dateutil` allowed** (phase 3). | Dependency approved |
 | **T10** | Voice | Groq whisper | **Groq key as a Railway secret; phase 4.** | Unchanged |
@@ -638,7 +638,7 @@ written on 18 October 2026.
 | **TP-19** | Imported tasks and the day log | Unstated | Never day-log suggestions (done rows without a date get the import time, which would otherwise surface them on import day) (FR-TASK-IMP-06, FR-TASK-LOG-01). | Owner accepted 18 Oct 2026 |
 | **TP-20** | Note visibility on Log a day | Unstated | Log a day warns that a note is visible to the person's lead, managers and admins (FR-TASK-LOG-06). | Owner accepted 18 Oct 2026 |
 | **TP-21** | Speed targets | "Within seconds" | My Tasks loads in under 1 second for a person with 5,000 visible tasks; quick add saves in under 1 second (NFR-TASK-01). | Owner accepted 18 Oct 2026 |
-| **TP-22** | Splitting a voice note | "Splits it into candidate tasks and inbox items" | Fixed rules, not AI: sentences and "and" / "also" joins; a candidate starting "idea", "read" or containing a link is an inbox item (FR-TASK-VOICE-03, phase 4). | Owner accepted 18 Oct 2026 |
+| **TP-22** | Splitting a voice note | "Splits it into candidate tasks and inbox items" | Fixed rules, not AI: sentences and "and" / "also" joins; a candidate starting "idea", "read" or containing a link is an inbox item (FR-TASK-VOICE-03, phase 4). | Owner accepted 18 Oct 2026 *Amended 1 December 2026 by `012` FR-AGT-CHG-07: quick add and voice splitting stay rule-based, but Claude reads the text of a task that has an outcome, or is getting one at its requester's request.* |
 
 ---
 

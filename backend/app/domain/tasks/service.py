@@ -31,6 +31,12 @@ requester marks it Done or sends it back (`send_back`). The rules are
 requester turns "Agent follows up" on or off (FR-AGT-FOL-10), and the
 person a check-in was sent to answers it (`answer_checkin`), kept as a
 `checkin` comment by them; the task itself is unchanged (FR-AGT-FOL-03, -11).
+S3: a person who may set the outcome asks Claude for a draft
+(`request_draft`, queued for `worker-crm-ai`, read back with `read_draft`);
+a submission whose requester is at level 5 queues Claude's reading of the
+evidence note (FR-AGT-AI-01, -02); a sign-off note cannot be deleted
+(FR-AGT-REV-11). This module imports the budget gate only, never the Claude
+wrapper (S3-R5).
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ from uuid import UUID, uuid4
 from app.api.deps import CurrentUser
 from app.domain.tasks import (
     agent,
+    ai_rules,
     delegation,
     outcomes,
     recurrence,
@@ -57,7 +64,7 @@ from app.schemas.tasks import TaskCreate, TaskLinkIn, TaskPatch
 from app.services.crm import notifications
 from app.services.crm import records as crm_records
 from app.services.crm import store as crm_store
-from app.services.tasks import notices, present, store, viewer
+from app.services.tasks import ai_budget, notices, present, store, viewer
 
 logger = logging.getLogger("nldw-task-master")
 
@@ -92,6 +99,7 @@ DELETE_OWN = "Only the task's creator can delete it."
 RESTORE_CRM = "Only a workspace admin can restore this task."
 RESTORE_OWN = "Only the task's creator can restore it."
 NO_SUCH_COMMENT = "No such comment."
+NO_SUCH_DRAFT = "No such draft."
 COMMENT_AUTHOR = "Only its author can delete a comment."
 #: 012 — the audit labels of the three sign-off steps (data-model §5).
 SUBMITTED = "task.submitted"
@@ -984,7 +992,7 @@ def submit_task(actor: TaskActor, task_id: str, note: str) -> dict:
         "submitted_at": now.isoformat(),
         **delegation.accepting(task.row, actor.user.id, now.isoformat()),
     }
-    written = store.apply(
+    result = store.apply(
         actor.as_rpc(),
         [
             _note_op(actor, task, note, "evidence"),
@@ -996,9 +1004,40 @@ def submit_task(actor: TaskActor, task_id: str, note: str) -> dict:
                 "action": SUBMITTED,
             },
         ],
-    )[1]["row"]
+    )
+    evidence, written = result[0]["row"], result[1]["row"]
     _tell(written, "submitted", written["created_by"], actor.user.id)
+    _queue_reading(written, evidence["id"], requester)
     return _after_write(actor, task, written)
+
+
+def _queue_reading(
+    written: dict[str, Any], evidence_id: str, requester: dict[str, Any] | None
+) -> None:
+    """012 FR-AGT-AI-02 — Claude reads a submission's evidence when it is on
+    and the requester is active at level 5 (FR-AGT-ROLL-02); once per
+    submission."""
+    if requester is None or not store.switches().ai:
+        return
+    if rollout.level_for(requester, store.default_level()) < outcomes.LEVEL:
+        return
+    try:
+        claimed = store.claim_verdict(
+            written["id"], written["submitted_at"], evidence_id, str(written["updated_at"])
+        )
+    except Exception as exc:
+        logger.warning(
+            '{"event": "task_ai_verdict_not_queued", "task_id": "%s", "error": "%s", '
+            '"impact": "the submission stands; Claude does not read it"}',
+            written["id"],
+            type(exc).__name__,
+        )
+        return
+    if claimed is not None:
+        from app.services.dispatch import fire_and_forget
+        from app.tasks import task_ai
+
+        fire_and_forget(task_ai.task_verdict, claimed["id"], label="tasks:verdict")
 
 
 def send_back(actor: TaskActor, task_id: str, note: str) -> dict:
@@ -1104,6 +1143,52 @@ def checkin_for(me: visibility.Viewer, row: dict[str, Any]) -> dict[str, Any] | 
     }
 
 
+def request_draft(actor: TaskActor, task_id: str) -> dict[str, Any]:
+    """012 contracts §8.3 `POST /tasks/{id}/draft-outcome` — queues Claude's
+    draft of an outcome and criteria for someone who may set them; while one
+    of this task for them is queued, that one is named and nothing more is
+    queued (FR-AGT-AI-01, -05, -06)."""
+    task = _load(actor, task_id)
+    why = ai_rules.draft_refusal(task.row, actor.user.id, task.me.tasks_level, store.switches())
+    if why:
+        raise TaskRefused(*why)
+    try:
+        ai_budget.gate()
+    except ai_budget.Skipped as exc:
+        raise TaskRefused(422, exc.sentence) from None
+    draft, new = store.create_draft(task_id, actor.user.id)
+    if new:
+        from app.services.dispatch import fire_and_forget
+        from app.tasks import task_ai
+
+        fire_and_forget(task_ai.task_draft, draft["id"], label="tasks:draft")
+    return {"draft_id": draft["id"], "status": "queued"}
+
+
+def read_draft(actor: TaskActor, task_id: str, draft_id: str) -> dict[str, Any]:
+    """012 contracts §8.4 — the caller's own draft of this task."""
+    _load(actor, task_id)
+    draft = store.get_draft(draft_id)
+    if draft is None or draft["task_id"] != task_id or draft["requested_by"] != actor.user.id:
+        raise TaskRefused(404, NO_SUCH_DRAFT)
+    return {
+        "status": draft["status"],
+        "outcome": draft.get("outcome"),
+        "criteria": list(draft.get("criteria") or []),
+        "error": draft.get("error_public"),
+    }
+
+
+def verdict_for(me: visibility.Viewer, row: dict[str, Any]) -> dict[str, Any] | None:
+    """012 contracts §8.2 — Claude's reading of the task's current
+    submission, for a reader who already may see the task; None when it is
+    not submitted, has no reading, or Claude is off (FR-AGT-AI-06)."""
+    if not row.get("submitted_at") or not store.switches().ai:
+        return None
+    found = store.get_verdict(row["id"], row["submitted_at"])
+    return ai_rules.present_verdict(found, row) if found else None
+
+
 def sign_off_notes(me: visibility.Viewer, row: dict[str, Any]) -> list[dict[str, Any]]:
     """012 FR-AGT-REV-10 — the submit and send-back notes of a task with an
     outcome, oldest first, for a reader who already may see the task."""
@@ -1125,7 +1210,7 @@ def _comment_out(me: visibility.Viewer, rows: list[dict[str, Any]]) -> list[dict
             "body": r["body"],
             "kind": r["kind"],
             "created_at": r["created_at"],
-            "may_delete": r["author_id"] == me.id,
+            "may_delete": r["author_id"] == me.id and r["kind"] not in outcomes.NOTE_KINDS,
         }
         for r in rows
     ]
@@ -1167,11 +1252,14 @@ def add_comment(actor: TaskActor, task_id: str, body: str) -> dict[str, Any]:
 
 def delete_comment(actor: TaskActor, task_id: str, comment_id: str) -> dict:
     """Contracts §2 `DELETE /tasks/{id}/comments/{comment_id}` — by its
-    author only (FR-TASK-DEL-04)."""
+    author only (FR-TASK-DEL-04), and never a sign-off note (012
+    FR-AGT-REV-11)."""
     _load(actor, task_id)
     comment = store.get_comment(comment_id)
     if comment is None or comment["task_id"] != task_id or comment.get("deleted_at"):
         raise TaskRefused(404, NO_SUCH_COMMENT)
+    if comment["kind"] in outcomes.NOTE_KINDS:
+        raise TaskRefused(422, ai_rules.NOTE_KEPT)
     if comment["author_id"] != actor.user.id:
         raise TaskRefused(403, COMMENT_AUTHOR)
     _write(actor, {"op": "soft_delete", "table": "task_comments", "id": comment_id})

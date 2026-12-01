@@ -24,6 +24,7 @@ import type {
   TaskCheckinIn,
   TaskComment,
   TaskDetail,
+  TaskDraft,
   TaskIn,
   TaskLinkable,
   TaskLinkIn,
@@ -124,7 +125,14 @@ export const sendBackTask = (id: string, note: string) =>
 export const answerCheckin = (id: string, payload: TaskCheckinIn) =>
   call<TaskOut>(`/${id}/checkin`, { method: "POST", ...body(payload) });
 
-export const handBackTask = (id: string, note: string) =>
+/** Spec 012 FR-AGT-AI-01 — Claude drafts an outcome; nothing is saved. */
+export const draftOutcome = (id: string) =>
+  call<{ draft_id: string; status: "queued" }>(`/${id}/draft-outcome`, { method: "POST" });
+
+export const getDraft = (id: string, draftId: string) =>
+  call<TaskDraft>(`/${id}/draft-outcome/${draftId}`);
+
+export const handBackTask =(id: string, note: string) =>
   call<TaskOut>(`/${id}/hand-back`, { method: "POST", ...body({ note }) });
 
 export const getTaskComments = (id: string) => call<TaskComment[]>(`/${id}/comments`);

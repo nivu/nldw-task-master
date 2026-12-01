@@ -1023,7 +1023,7 @@ def budget_of(value: Any) -> Decimal            # a valid amount, else Decimal(0
 def budget_refusal(value: Any) -> str | None    # not bool; Decimal(str(value)) in 0..BUDGET_MAX
 def budget_text(value: Any) -> str              # Decimal quantized to 0.01, as text ("25.00")
 def checks(task: dict) -> list[str]             # criteria, or [outcome] when none
-def draft_parts(task: dict) -> list[tuple[str, str]]       # [("Task title", …), ("Task notes", … or "")]
+def draft_parts(task: dict) -> list[tuple[str, str]]       # [("Task title", …), ("Task notes", body or "")]; notes are `tasks.body`
 def verdict_parts(task: dict, evidence: str) -> list[tuple[str, str]]
     # [("Outcome", …), ("Checks", "0. …\n1. …"), ("Evidence note", evidence)]
 def verdict_results(output: TaskVerdictOutput, n: int) -> list[dict]
@@ -1130,7 +1130,8 @@ def read_draft(actor: TaskActor, task_id: str, draft_id: str) -> dict
     # _load (404 No such task.); draft missing, of another task or another
     # requester → 404 "No such draft."; {status, outcome, criteria, error}
 def verdict_for(me: visibility.Viewer, row: dict) -> dict | None
-    # row.submitted_at and store.get_verdict(row.id, row.submitted_at) → present_verdict
+    # row.submitted_at and store.switches().ai (FR-AGT-AI-06: no reading shown
+    # while off) and store.get_verdict(row.id, row.submitted_at) → present_verdict
 ```
 
 - `submit_task` (`service.py:946-978`): keeps both rows of the `store.apply`
@@ -1158,7 +1159,14 @@ def sweep(now: datetime | None = None) -> dict
 
 - `draft`: the row must be `queued` (else return). The task must exist, not
   deleted, no workspace, `created_by != assignee_id` (else finish `skipped`
-  with `PRIVATE`). `ai.call("task_draft", TaskDraftOutput, DRAFT_INSTRUCTION,
+  with `PRIVATE`). The person who asked (`requested_by`) must still be
+  active (else `skipped`, no error) and still pass
+  `outcomes.change_refusal` at their level (else `skipped` with its
+  sentence): FR-AGT-ROLL-02 at run time, as for a reading. A row queued
+  `LAST_START` (30 minutes less the 180 s time limit) ago or more ends
+  `failed` with `LATE` without a call, so the sweep never fails a job
+  whose call is already paid for (both jobs).
+  `ai.call("task_draft", TaskDraftOutput, DRAFT_INSTRUCTION,
   draft_parts(task))`; `outcomes.clean(out.outcome, out.criteria)`; finish
   `done` with outcome and criteria. `ai_budget.Skipped` → `skipped` with its
   sentence; `ai.Failed` → `failed` with its sentence;
@@ -1175,6 +1183,12 @@ def sweep(now: datetime | None = None) -> dict
   verdict_results(o, len(checks(task))))`; finish `done` with `results`,
   `model = answer.model`, `generated_at = _now()`. Same skip and failure
   handling as `draft`. (S4 adds the approval hook, §14.6.)
+- `_queue_reading` (service) claims the reading after the submission is
+  committed; a failure to claim it is logged with ids and the submission
+  still succeeds.
+- `ai.call` records an attempt cut by `SoftTimeLimitExceeded` as one
+  `timed_out` usage row at its upper bound (request bytes, `MAX_TOKENS`),
+  then re-raises (FR-AGT-AI-04).
 - `sweep`: `store.expire_queued((now - 30 min))`;
   `store.delete_drafts_before(now - 24 h)` (S4 adds goals). Returns counts.
 - Every log line carries ids and the status only.
@@ -1188,10 +1202,10 @@ def sweep(now: datetime | None = None) -> dict
 route (worker.py:175-179) sends them to the crm-ai queue on worker-crm-ai,
 the one process with the key (D14). Ids only, never text; no result kept."""
 
-@celery_app.task(name="crm_ai.task_draft", ignore_result=True, soft_time_limit=150, time_limit=180)
+@celery_app.task(name="crm_ai.task_draft", ignore_result=True, soft_time_limit=ai_jobs.SOFT_SECONDS, time_limit=ai_jobs.HARD_SECONDS)  # 150, 180
 def task_draft(draft_id: str) -> dict: return ai_jobs.draft(draft_id)
 
-@celery_app.task(name="crm_ai.task_verdict", ignore_result=True, soft_time_limit=150, time_limit=180)
+@celery_app.task(name="crm_ai.task_verdict", ignore_result=True, soft_time_limit=ai_jobs.SOFT_SECONDS, time_limit=ai_jobs.HARD_SECONDS)  # 150, 180
 def task_verdict(verdict_id: str) -> dict: return ai_jobs.verdict(verdict_id)
 ```
 

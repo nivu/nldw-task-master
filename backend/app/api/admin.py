@@ -18,6 +18,7 @@ from app.domain import timesheets as rules
 from app.domain.audit import actor_name
 from app.domain.calendar import period_of, today_in_company_tz
 from app.domain.rules import ALLOWANCE_CATEGORIES
+from app.domain.tasks import ai_rules as task_ai_rules
 from app.domain.tasks import outcomes
 from app.schemas import (
     AbsenceConvertIn,
@@ -886,6 +887,12 @@ def update_setting(key: str, payload: SettingUpdate, admin: AdminDep) -> dict:
         # 012 FR-AGT-ROLL-03, D15: the agent's switches are true or false only.
         if not isinstance(value, bool):
             raise ProblemDetail(422, f"{key} must be true or false.")
+    if key == "tasks_ai_budget_usd":
+        # 012 FR-AGT-AI-04, FR-AGT-ROLL-03: US dollars a month, stored as text.
+        why = task_ai_rules.budget_refusal(value)
+        if why:
+            raise ProblemDetail(422, why)
+        value = task_ai_rules.budget_text(value)
 
     row = db.update_setting(key, value, admin.id)
     settings_store.invalidate()

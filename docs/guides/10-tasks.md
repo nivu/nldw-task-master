@@ -146,7 +146,7 @@ it has not been switched on for you.
 - When someone else completes or hands back a task you made, you are told
   once. You are never told about something you did yourself.
 - **Comments** on a task are read by everyone who can see the task, and only
-  their author can delete one.
+  their author can delete one (a sign-off note cannot be deleted).
 - **Waiting** names who or what you are waiting on. A person you name must be
   someone you could give the task to, and naming them does not show them the
   task.
@@ -163,8 +163,28 @@ outcome**.
 - You then **Approve** it (it is done, and they are told) or **Send back**
   with what is missing (it goes back to them, and they are told).
 - The notes stay on the task, so anyone who can see it can see how it was
-  signed off.
+  signed off. A submission or send-back note cannot be deleted.
 - CRM tasks cannot have an outcome yet.
+
+## Claude's help with outcomes
+
+When Claude is switched on for tasks, it can help with outcomes on tasks
+you give someone. It never helps with a task you keep for yourself, or a
+CRM task.
+
+- **Draft with Claude.** While you add or change an outcome, press **Draft
+  with Claude**. After a few seconds Claude fills in what done could look
+  like and up to five checks, from the task's title and notes. Nothing is
+  saved: change what you like, then **Save**, or **Cancel**.
+- **Claude's reading.** When someone submits a task with an outcome, Claude
+  reads their note against each check and says, for each one, **Met**,
+  **Not met** or **Cannot tell**, with a short reason. Everyone who can see
+  the task sees the reading. It is only advice: you decide whether to
+  approve it or send it back.
+- **The monthly budget.** Claude's help on tasks has its own monthly
+  spending limit. Once it is used up, you see "This month's tasks AI budget
+  is spent; sign-off works without it." Outcomes, submitting and sign-off
+  all keep working; only Claude's help stops until next month.
 
 ## The task agent's daily message
 

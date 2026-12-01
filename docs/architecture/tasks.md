@@ -13,7 +13,8 @@ privacy, My Tasks, quick add, the Life OS import and the per-person switch
 (phase 1); delegation, the views and the morning brief (phase 2); day-log
 suggestions and recurrence (phase 3); voice capture, the Ideas and Reading
 inbox and the weekly review (phase 4). Spec 012 adds outcomes and sign-off
-(level 5) and the task agent's daily follow-up. Eight task tools: `task_add`,
+(level 5), the task agent's daily follow-up, and Claude drafting outcomes
+and reading evidence. Eight task tools: `task_add`,
 `task_list`, `task_update`, `task_complete`, `task_submit`,
 `task_send_back`, `task_brief` and `inbox_add`.
 
@@ -272,6 +273,88 @@ working days", but a check-in answer does. If recording a sent message
 fails twice (`task_agent_mark_failed`), the claim stays unsent and a run
 30 minutes on may send that day again; a failed claim or record skips only
 that person.
+
+## Claude reads (spec 012, S3)
+
+Claude does two things on tasks, both in the background and both only
+suggestions: it **drafts** an outcome and up to five checks from a task's
+title and notes (`tasks.body`) when the requester asks, and it **reads** a
+submission's evidence note against each check. It never writes a task, and
+never reads a private task (assignee is the creator) or a CRM task.
+
+**The worker** (D14). The jobs are named `crm_ai.task_draft` and
+`crm_ai.task_verdict` (`app/tasks/task_ai.py`), so the existing `crm_ai.*`
+route sends them to the `crm-ai` queue on `worker-crm-ai`, the one process
+with the Claude key. They take ids only and keep no result. Only
+`services/tasks/ai.py` talks to Claude; nothing under `app/api` and not
+`domain/tasks/service.py` imports it or the CRM's Claude modules
+(`test_crm_ai_jobs.py` checks the imports). The service imports only
+`services/tasks/ai_budget.py`, which has no Claude client.
+
+**The wrapper** (`services/tasks/ai.call`) mirrors the CRM's `_call`: the
+gate before each attempt; the system prompt is
+`domain/tasks/ai_rules.PROMPT_RULES` plus the job's instruction; each part
+of the task's own text is one quoted `<data>` block with phone numbers
+removed; one structured-output call (`TaskDraftOutput` or
+`TaskVerdictOutput`); an invalid answer is asked again once. Money and
+links are not masked, because the answer goes only to people who already
+see the task. No key → "Claude is not set up yet." with no usage row; a
+timeout, a failed call or a second invalid answer → "Claude could not
+answer this time."
+
+**The budget** (`ai_budget.gate`). In order: `tasks_ai` must be on; the
+price rates, shared with the CRM (`CRM_AI_INPUT_USD_PER_MTOK`,
+`CRM_AI_OUTPUT_USD_PER_MTOK`), must be set; and this Asia/Kolkata month's
+spend (`task_ai_spend`) must be under `tasks_ai_budget_usd`. It is checked
+before each call, so one call can go over (as in 009). The tasks budget is
+separate from the CRM's: task jobs write `task_ai_usage`, never
+`crm_ai_usage`.
+
+**The tables** (`079_task_ai.sql`). `task_ai_usage` is one row per
+attempt: job, model, tokens, estimated cost and outcome, never text.
+`task_drafts` holds a requester's draft (at most one `queued` per task and
+requester, `task_drafts_one_queued`); `task_verdicts` holds one reading per
+submission (unique on task and `submitted_at`). All three have RLS on with
+no policy and nothing granted to the browser; `task_ai_spend` is for the
+service role only. No audit trigger.
+
+**Drafting.** `POST /tasks/{id}/draft-outcome` (`api/tasks/drafts.py`)
+checks `ai_rules.draft_refusal` (the outcome rules, then private, then the
+switch) and the gate, so a refusal is said at once; it then claims a queued
+draft and, for a new one, queues the job (202 `{draft_id, status}`). Asking
+again while one is queued returns the same draft. The web polls
+`GET /tasks/{id}/draft-outcome/{draft_id}`, which answers only the person
+who asked. A finished draft fills the form; nothing is saved until the
+requester saves it. The job ends `skipped` without calling Claude if the
+person who asked is no longer active or may no longer set the outcome at
+level 5.
+
+**Reading.** `submit_task`, when `tasks_ai` is on and the requester is
+active at level 5, claims a `task_verdicts` row for that submission and
+queues the job. The job re-checks before calling Claude: the submission is
+still the current one, its evidence note is still there, the task has an
+outcome, is not private, and the requester is still active at level 5;
+otherwise it ends `skipped` and nothing is sent. `GET /tasks/{id}` carries
+`verdict` (status, model, time, one result per check, error) while the
+task is submitted and `tasks_ai` is on, for everyone who can see it.
+
+**The sweep.** `tasks.ai_sweep` (default queue, beat every 30 minutes)
+fails anything still queued after 30 minutes with "Claude did not answer in
+time." and deletes drafts 24 hours after they were asked for. A job that
+starts 27 minutes or more after it was queued ends the same way without
+calling Claude, so the sweep never discards an answer already paid for; an
+attempt cut short by the job's time limit is still one `timed_out` usage
+row. If the reading cannot be queued, the submission still stands. Logs carry
+ids, statuses and counts only.
+
+**Sign-off notes are kept.** `DELETE /tasks/{id}/comments/{comment_id}`
+refuses an `evidence` or `sent_back` comment, "A sign-off note cannot be
+deleted." (FR-AGT-REV-11), so a reading always has its note.
+
+**The settings.** `tasks_ai` takes `true` or `false` only;
+`tasks_ai_budget_usd` an amount from 0 to 10000 US dollars, stored as text
+with two decimals (`"25.00"` after the migration). Off hides "Draft with
+Claude" and every reading; queued jobs then end `skipped`.
 
 ## Phases 2 to 4
 

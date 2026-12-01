@@ -325,7 +325,7 @@ class TestOnlyTheRule2Fields:
         )
         assert out["assignee"] == {"id": NAV["id"], "name": "Navaneeth"}
         assert out["may"] == {"edit": True, "status_only": False, "delete": True}
-        # 012 S2 (012 contracts §7.1).
+        # 012 S2 (012 contracts §7.1); S3 adds `may.draft` (contracts §8.1).
         assert set(out["sign_off"]) == {"needed", "submitted_at", "follow", "following", "may"}
         assert set(out["sign_off"]["may"]) == {
             "set_outcome",
@@ -333,6 +333,7 @@ class TestOnlyTheRule2Fields:
             "approve",
             "send_back",
             "set_follow",
+            "draft",
         }
         assert (out["sign_off"]["follow"], out["sign_off"]["following"]) == (True, False)
 

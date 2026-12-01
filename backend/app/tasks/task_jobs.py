@@ -10,6 +10,7 @@ triggered by accident; imported in `app/tasks/__init__.py`.
 | `tasks.transcribe_voice` | enqueued on upload | `ignore_result=True`; writes the transcript to the upload row and returns nothing; deletes the audio in `finally` (FR-TASK-VOICE-02, -05) |
 | `tasks.voice_sweep` | every 30 min | deletes audio and transcripts before they are 24 hours old, failed ones included (FR-TASK-VOICE-02, -05) |
 | `tasks.agent_tick` | hourly at minute 23 | spec 012 S2: the task agent's daily message, inside each person's 10:00–17:00 (FR-AGT-FOL-02, -04) |
+| `tasks.ai_sweep` | every 30 min | spec 012 S3: drafts and readings queued 30 minutes fail, drafts go after 24 hours (FR-AGT-AI-06) |
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from app.services.tasks import agent, notices, store, voice
+from app.services.tasks import agent, ai_jobs, notices, store, voice
 from app.worker import celery_app
 
 logger = logging.getLogger("nldw-task-master")
@@ -73,3 +74,9 @@ def voice_sweep() -> int:
 def agent_tick() -> dict:
     """FR-AGT-FOL-02, -04 — hourly; sends only inside each person's 10:00–17:00."""
     return agent.tick()
+
+
+@celery_app.task(name="tasks.ai_sweep")
+def ai_sweep() -> dict:
+    """FR-AGT-AI-06 — every 30 minutes; ends what Claude never answered."""
+    return ai_jobs.sweep()

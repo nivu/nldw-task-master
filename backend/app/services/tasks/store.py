@@ -17,12 +17,12 @@ database's refusals exactly as the CRM's does.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from postgrest.exceptions import APIError
 
-from app.domain.tasks import outcomes
+from app.domain.tasks import ai_rules, outcomes
 from app.services import settings_store
 from app.services import supabase as db
 from app.services.crm import CrmRefused
@@ -630,7 +630,8 @@ def switches() -> outcomes.Switches:
     string, another value or a failed read is off."""
     try:
         return outcomes.Switches(
-            followups=settings_store.get("tasks_agent_followups", False) is True
+            followups=settings_store.get("tasks_agent_followups", False) is True,
+            ai=settings_store.get("tasks_ai", False) is True,
         )
     except Exception:
         return outcomes.OFF
@@ -798,3 +799,149 @@ def set_followup_comment(followup_id: str, comment_id: str) -> None:
     db.supabase.table("task_followups").update({"comment_id": comment_id}).eq(
         "id", followup_id
     ).execute()
+
+
+# ---------------------------------------------------------------------------
+# Claude on tasks — spec 012 FR-AGT-AI-01, -02, -04 (079)
+# ---------------------------------------------------------------------------
+
+
+def insert_task_ai_usage(row: dict[str, Any]) -> None:
+    """One model call's record: job, model, tokens, cost, outcome, time; no
+    text."""
+    db.supabase.table("task_ai_usage").insert(row).execute()
+
+
+def task_ai_spend(since: datetime) -> dict[str, Any]:
+    """Data-model §9.2 `task_ai_spend` — `{total_usd, by_job}` since `since`,
+    as decimal strings."""
+    return rpc("task_ai_spend", {"p_from": since.isoformat()}) or {"total_usd": "0", "by_job": {}}
+
+
+def _queued_draft(task_id: str, user_id: str) -> dict[str, Any] | None:
+    rows = (
+        db.supabase.table("task_drafts")
+        .select("*")
+        .eq("task_id", task_id)
+        .eq("requested_by", user_id)
+        .eq("status", "queued")
+        .execute()
+        .data
+        or []
+    )
+    return rows[0] if rows else None
+
+
+def create_draft(task_id: str, user_id: str) -> tuple[dict[str, Any], bool]:
+    """A new queued draft and True, or, while one of this task for this
+    person is queued (`task_drafts_one_queued`), that one and False."""
+    try:
+        rows = (
+            db.supabase.table("task_drafts")
+            .insert({"task_id": task_id, "requested_by": user_id})
+            .execute()
+            .data
+        )
+        return rows[0], True
+    except APIError as exc:
+        if exc.code != "23505":
+            raise
+    queued = _queued_draft(task_id, user_id)
+    if queued is None:
+        # Finished between the clash and the read: ask once more.
+        return create_draft(task_id, user_id)
+    return queued, False
+
+
+def get_draft(draft_id: str) -> dict[str, Any] | None:
+    """One draft; the caller checks its task and requester."""
+    rows = db.supabase.table("task_drafts").select("*").eq("id", draft_id).execute().data
+    return rows[0] if rows else None
+
+
+def finish_draft(draft_id: str, values: dict[str, Any]) -> None:
+    """Ends a draft that is still queued; one already ended stays as it is."""
+    db.supabase.table("task_drafts").update(values).eq("id", draft_id).eq(
+        "status", "queued"
+    ).execute()
+
+
+def claim_verdict(
+    task_id: str, submitted_at: str, evidence_id: str, task_updated_at: str
+) -> dict[str, Any] | None:
+    """A new queued reading of this submission, or None when it has one
+    (`task_verdicts_once`)."""
+    rows = (
+        db.supabase.table("task_verdicts")
+        .upsert(
+            {
+                "task_id": task_id,
+                "submitted_at": submitted_at,
+                "evidence_id": evidence_id,
+                "task_updated_at": task_updated_at,
+            },
+            on_conflict="task_id,submitted_at",
+            ignore_duplicates=True,
+        )
+        .execute()
+        .data
+        or []
+    )
+    return rows[0] if rows else None
+
+
+def get_verdict(task_id: str, submitted_at: str) -> dict[str, Any] | None:
+    """The reading of this submission of the task, or None."""
+    rows = (
+        db.supabase.table("task_verdicts")
+        .select("*")
+        .eq("task_id", task_id)
+        .eq("submitted_at", submitted_at)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def get_verdict_by_id(verdict_id: str) -> dict[str, Any] | None:
+    """One reading."""
+    rows = db.supabase.table("task_verdicts").select("*").eq("id", verdict_id).execute().data
+    return rows[0] if rows else None
+
+
+def finish_verdict(verdict_id: str, values: dict[str, Any]) -> None:
+    """Ends a reading that is still queued; one already ended stays as it is."""
+    db.supabase.table("task_verdicts").update(values).eq("id", verdict_id).eq(
+        "status", "queued"
+    ).execute()
+
+
+def expire_queued(before: str) -> dict[str, int]:
+    """FR-AGT-AI-06 — every draft and reading queued since before `before`
+    ends `failed`, "Claude did not answer in time."; how many of each."""
+    now = datetime.now(UTC).isoformat()
+    drafts = (
+        db.supabase.table("task_drafts")
+        .update({"status": "failed", "error_public": ai_rules.LATE, "finished_at": now})
+        .eq("status", "queued")
+        .lt("created_at", before)
+        .execute()
+        .data
+        or []
+    )
+    verdicts = (
+        db.supabase.table("task_verdicts")
+        .update({"status": "failed", "error_public": ai_rules.LATE})
+        .eq("status", "queued")
+        .lt("created_at", before)
+        .execute()
+        .data
+        or []
+    )
+    return {"drafts": len(drafts), "verdicts": len(verdicts)}
+
+
+def delete_drafts_before(before: str) -> int:
+    """Deletes every draft asked for before `before`; how many."""
+    rows = db.supabase.table("task_drafts").delete().lt("created_at", before).execute().data or []
+    return len(rows)

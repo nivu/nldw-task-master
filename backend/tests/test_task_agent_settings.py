@@ -6,6 +6,10 @@ any other value or a failed read is off (`store.switches` fails closed).
 An admin sets one through the settings route (or `update_setting`), which
 takes `true` or `false` only and audits the change.
 
+S3 adds `tasks_ai`, read and validated the same way, and the budget
+`tasks_ai_budget_usd`, an amount of US dollars from 0 to 10000 stored as text
+with two decimals (FR-AGT-AI-04).
+
 Acceptance criteria (spec §13, S2):
 - "With `tasks_agent_followups` off (the default) ... no task shows 'Agent
   follows up'" — TestSwitches (off unless JSON true), TestTheRoute.
@@ -49,6 +53,14 @@ class TestSwitches:
     @pytest.mark.parametrize("value", [False, "true", 1, "1", None])
     def test_anything_else_is_off(self, stored, value):
         stored[KEY] = value
+        assert store.switches() == outcomes.OFF
+
+    def test_tasks_ai_is_read_the_same_way(self, stored):
+        # 012 S3 (plan §13.2): `tasks_ai`, off unless JSON true.
+        stored["tasks_ai"] = True
+        assert store.switches() == outcomes.Switches(ai=True)
+        stored["tasks_ai"] = "true"
+        settings_store.invalidate()
         assert store.switches() == outcomes.OFF
 
     def test_a_missing_row_is_off(self, stored):
@@ -108,4 +120,60 @@ class TestTheRoute:
         assert entry["after"] == {"key": KEY, "value": True}
 
     def test_every_switch_key_is_validated(self):
-        assert outcomes.SWITCH_KEYS == (KEY,)
+        # 012 S3 adds `tasks_ai` (plan §13.9).
+        assert outcomes.SWITCH_KEYS == (KEY, "tasks_ai")
+
+
+class TestTheBudget:
+    """FR-AGT-AI-04, FR-AGT-ROLL-03 — `tasks_ai_budget_usd`."""
+
+    BUDGET = "tasks_ai_budget_usd"
+
+    @pytest.fixture
+    def budget(self, people):
+        people.settings[self.BUDGET] = "25.00"
+        return people
+
+    def _put(self, value):
+        return TestClient(app).put(f"/api/v1/admin/settings/{self.BUDGET}", json={"value": value})
+
+    @pytest.mark.parametrize(
+        ("value", "stored"), [(25, "25.00"), ("25.5", "25.50"), (0, "0.00"), (10000, "10000.00")]
+    )
+    def test_an_amount_is_saved_as_text(self, budget, value, stored):
+        r = self._put(value)
+        assert (r.status_code, r.json()["value"]) == (200, stored), r.text
+        assert budget.settings[self.BUDGET] == stored
+
+    @pytest.mark.parametrize("value", [-1, 10001, True, "abc"])
+    def test_anything_else_is_refused(self, budget, value):
+        r = self._put(value)
+        assert (r.status_code, r.json()["detail"]) == (
+            422,
+            "tasks_ai_budget_usd must be an amount of US dollars from 0 to 10000.",
+        )
+        assert budget.settings[self.BUDGET] == "25.00"
+
+    def test_the_change_is_audited(self, budget):
+        self._put(30)
+        [entry] = [a for a in budget.audit if a.get("action") == "setting.updated"]
+        assert entry["after"] == {"key": self.BUDGET, "value": "30.00"}
+
+
+class TestTheAiSwitch:
+    """FR-AGT-ROLL-03 — `tasks_ai` takes true or false only."""
+
+    @pytest.fixture
+    def switch(self, people):
+        people.settings["tasks_ai"] = False
+        return people
+
+    def test_true_is_saved(self, switch):
+        r = TestClient(app).put("/api/v1/admin/settings/tasks_ai", json={"value": True})
+        assert r.status_code == 200, r.text
+        assert switch.settings["tasks_ai"] is True
+
+    @pytest.mark.parametrize("value", ["true", 1, None])
+    def test_anything_else_is_refused(self, switch, value):
+        r = TestClient(app).put("/api/v1/admin/settings/tasks_ai", json={"value": value})
+        assert (r.status_code, r.json()["detail"]) == (422, "tasks_ai must be true or false.")

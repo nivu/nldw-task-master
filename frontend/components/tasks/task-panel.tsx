@@ -22,6 +22,7 @@ import type {
   TaskPerson,
   TaskPriority,
   TaskStatus,
+  TaskVerdict,
 } from "@/lib/api/task-types";
 import { errorMessage } from "@/lib/api/portal";
 import {
@@ -31,6 +32,8 @@ import {
   addTaskLink,
   completeTask,
   deleteTaskComment,
+  draftOutcome,
+  getDraft,
   getTask,
   getTaskComments,
   handBackTask,
@@ -82,9 +85,18 @@ import { cn } from "@/lib/utils";
  * Spec 012 S2 (FR-AGT-FOL-10, -11): the task agent's check-in, answered here
  * by the person it was asked of; and "Agent follows up", which the
  * requester turns on or off in the Outcome block.
+ *
+ * Spec 012 S3 (FR-AGT-AI-01, -02, -06): "Draft with Claude" fills the
+ * outcome and checks being edited (nothing is saved until Save), and
+ * Claude's reading of a submission's evidence, one line per check, which the
+ * requester weighs before deciding.
  */
 
 const MAX_CRITERIA = 5;
+const DRAFT_POLL_MS = 2_000;
+const DRAFT_POLL_FOR_MS = 90_000;
+const READING_POLL_MS = 5_000;
+const READING_POLL_FOR_MS = 120_000;
 
 const STATUSES: TaskStatus[] = ["open", "waiting", "done", "cancelled"];
 
@@ -216,6 +228,40 @@ function Repeats({
 
 type NoteFor = "submit" | "send_back" | null;
 
+function Reading({ verdict }: { verdict: TaskVerdict }) {
+  return (
+    <section aria-labelledby="task-reading" className="space-y-2 rounded-md bg-muted/50 p-2">
+      <h4 id="task-reading" className="text-sm font-medium">
+        Claude&apos;s reading
+      </h4>
+      {verdict.status === "queued" && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Claude is reading the evidence…
+        </p>
+      )}
+      {verdict.status === "done" && (
+        <>
+          <ul className="space-y-1 text-sm">
+            {verdict.results.map((r, i) => (
+              <li key={i}>
+                <p>{r.criterion}</p>
+                <p className="text-xs text-muted-foreground">
+                  <span className="font-medium text-foreground">{r.label}</span> · {r.reason}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            Read by {verdict.model}, {verdict.generated_at ? new Date(verdict.generated_at).toLocaleString() : ""}. You
+            decide.
+          </p>
+        </>
+      )}
+      {verdict.error && <p className="text-xs text-muted-foreground">{verdict.error}</p>}
+    </section>
+  );
+}
+
 function Outcome({
   task,
   saving,
@@ -223,6 +269,7 @@ function Outcome({
   onSubmit,
   onApprove,
   onSendBack,
+  onFresh,
 }: {
   task: TaskDetail;
   saving: boolean;
@@ -230,6 +277,7 @@ function Outcome({
   onSubmit: (note: string) => void;
   onApprove: () => void;
   onSendBack: (note: string) => void;
+  onFresh: (task: TaskDetail) => void;
 }) {
   const may = task.sign_off.may;
   const [editing, setEditing] = useState(false);
@@ -237,6 +285,88 @@ function Outcome({
   const [criteria, setCriteria] = useState<string[]>(task.criteria);
   const [noteFor, setNoteFor] = useState<NoteFor>(null);
   const [note, setNote] = useState("");
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const reading = task.verdict?.status === "queued";
+
+  // Spec 012 FR-AGT-AI-01: ask for the draft every 2 s, at most 90 s (S3-R1).
+  useEffect(() => {
+    if (!draftId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    async function poll() {
+      try {
+        const out = await getDraft(task.id, draftId as string);
+        if (cancelled) return;
+        if (out.status === "queued") {
+          if (Date.now() - started >= DRAFT_POLL_FOR_MS) {
+            setDrafting(false);
+            setDraftError("Claude is taking longer than expected. Try again in a minute.");
+            return;
+          }
+          timer = setTimeout(poll, DRAFT_POLL_MS);
+          return;
+        }
+        setDrafting(false);
+        if (out.status === "done") {
+          setOutcome(out.outcome ?? "");
+          setCriteria(out.criteria);
+        } else {
+          setDraftError(out.error);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setDrafting(false);
+        setDraftError(errorMessage(err));
+      }
+    }
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [draftId, task.id]);
+
+  // Spec 012 FR-AGT-AI-02: while Claude reads the evidence, refetch the task
+  // every 5 s, at most 2 minutes.
+  useEffect(() => {
+    if (!reading) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    async function poll() {
+      try {
+        const out = await getTask(task.id);
+        if (cancelled) return;
+        if (out.verdict?.status === "queued") {
+          if (Date.now() - started < READING_POLL_FOR_MS) timer = setTimeout(poll, READING_POLL_MS);
+          return;
+        }
+        onFresh(out);
+      } catch {
+        // The reading stays as it is; the task opens fresh next time.
+      }
+    }
+    timer = setTimeout(poll, READING_POLL_MS);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [reading, task.id, onFresh]);
+
+  async function draft() {
+    setDraftError(null);
+    setDraftId(null);
+    setDrafting(true);
+    try {
+      setDraftId((await draftOutcome(task.id)).draft_id);
+    } catch (err) {
+      setDrafting(false);
+      setDraftError(errorMessage(err));
+    }
+  }
 
   function startEditing() {
     setOutcome(task.outcome ?? "");
@@ -316,6 +446,21 @@ function Outcome({
 
       {editing && (
         <div className="space-y-2">
+          {may.draft && (
+            <Button size="sm" variant="outline" disabled={saving || drafting} onClick={draft}>
+              Draft with Claude
+            </Button>
+          )}
+          {drafting && (
+            <p role="status" className="text-xs text-muted-foreground">
+              Claude is drafting…
+            </p>
+          )}
+          {draftError && (
+            <p role="alert" className="text-xs text-destructive">
+              {draftError}
+            </p>
+          )}
           <Field label="What done looks like" htmlFor="task-outcome-text">
             <Textarea
               id="task-outcome-text"
@@ -382,6 +527,12 @@ function Outcome({
           )}
         </div>
       )}
+
+      {!editing &&
+        task.verdict &&
+        (task.verdict.status === "queued" || task.verdict.status === "done" || task.verdict.error) && (
+          <Reading verdict={task.verdict} />
+        )}
 
       {noteFor && (
         <Field
@@ -671,6 +822,7 @@ export function TaskPanel({
                   onSubmit={(n) => settle(() => submitTask(task.id, n))}
                   onApprove={() => settle(() => completeTask(task.id))}
                   onSendBack={(n) => settle(() => sendBackTask(task.id, n))}
+                  onFresh={setTask}
                 />
               )}
 

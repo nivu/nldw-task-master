@@ -23,7 +23,8 @@ project panel and the brief (S2b), where the shared task is Chitra's
 "nudge?". Phase 3 is on as well, so the starter templates answer them (S3b),
 and phase 4 (S4b): Chitra also holds an inbox item and a transcribed voice
 note, both hers alone (FR-TASK-INBOX-01, FR-TASK-VOICE-05), so the inbox,
-review and voice routes and `inbox_add` answer them too.
+review and voice routes and `inbox_add` answer them too. Spec 012 S3:
+Chitra has asked for a draft of each of her tasks, read by her alone.
 Each of the ten account kinds of FR-TASK-VIS-06 — a TVA admin,
 a manager, the owner, the creator's TVA lead, a CRM workspace Admin, a
 Viewer, a `crm_only` account, the former assignee, the Waiting-on person
@@ -211,6 +212,8 @@ class Sweep:
         del w.fake.rows["crm_memberships"][w.removed["id"]]
         self.targets = [self.private, self.shared, self.handed, self.trashed]
         self.ids = [t["id"] for t in self.targets]
+        # 012 S3: a draft of Chitra's on each task, asked for by her alone.
+        self.drafts = {i: w.fake.tasks.create_draft(i, ID["creator"])[0]["id"] for i in self.ids}
         # S4b: Chitra's inbox item and voice note.
         r = w.call(
             "creator",
@@ -393,6 +396,14 @@ FIXTURES: dict[tuple[str, str], Callable[[Sweep, str], list[Answer]]] = {
     ("POST", f"{TASKS}/{{id}}/checkin"): lambda s, who: _each(
         s, who, "POST", "/checkin", json={"answer": "on_track"}
     ),
+    # 012 S3 (NFR-AGT-03).
+    ("POST", f"{TASKS}/{{id}}/draft-outcome"): lambda s, who: _each(
+        s, who, "POST", "/draft-outcome"
+    ),
+    ("GET", f"{TASKS}/{{id}}/draft-outcome/{{draft_id}}"): lambda s, who: [
+        _http(s, who, "GET", f"{TASKS}/{i}/draft-outcome/{s.drafts[i]}", must_404=True)
+        for i in s.ids
+    ],
     ("GET", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(s, who, "GET", "/comments"),
     ("POST", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(
         s, who, "POST", "/comments", json={"body": "x"}

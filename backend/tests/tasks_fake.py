@@ -29,6 +29,11 @@ functions; the switches (`agent_switches`, off unless a test turns them on,
 so no test reads `app_settings`); and, in `TaskWorld`, the days a person is
 away (`away`), read by the job through `holidays.holidays_by_person` and
 `timesheets.leave_days_for`.
+
+Spec 012 S3 adds 079: the tasks budget's usage log (`task_ai_usage`, with its
+checks, and `task_ai_spend`), drafts (one queued per task and requester) and
+readings (one per submission), each with its checks; rows are stamped by
+`ai_jobs._now`, which tests fix.
 """
 
 from __future__ import annotations
@@ -51,10 +56,10 @@ from crm_fake import (
     touched_tasks,
 )
 
-from app.domain.tasks import outcomes, service
+from app.domain.tasks import ai_rules, outcomes, service
 from app.services import holidays, notify, timesheets
 from app.services.tasks import agent as agent_jobs
-from app.services.tasks import notices, store
+from app.services.tasks import ai_jobs, notices, store
 
 #: 049: the tables `task_apply` writes; the later ones arrive in 051-055.
 TASK_TABLES = ("tasks", "task_links", "task_import_runs", "task_comments", "inbox_items")
@@ -65,6 +70,11 @@ COMMENT_KINDS = ("comment", "hand_back", "evidence", "sent_back", "checkin")
 #: 078 `task_followups` checks.
 FOLLOWUP_RULES = ("overdue", "due_soon", "untouched")
 FOLLOWUP_ANSWERS = ("on_track", "blocked", "more_time")
+#: 079 `task_ai_usage` checks (`ai_rules.JOBS` mirrors the jobs).
+AI_JOBS = ("task_draft", "task_verdict", "task_goal")
+AI_OUTCOMES = ("ok", "invalid_output", "failed", "timed_out")
+#: 079 `task_drafts` and `task_verdicts` status checks.
+AI_STATUSES = ("queued", "done", "failed", "skipped")
 
 
 def public_task_store_names() -> list[str]:
@@ -99,6 +109,10 @@ class FakeTaskStore:
         # 078: the agent's records (logs).
         self.rows.setdefault("task_agent_sends", {})
         self.rows.setdefault("task_followups", {})
+        # 079: Claude on tasks (a log and two work tables).
+        self.rows.setdefault("task_ai_usage", {})
+        self.rows.setdefault("task_drafts", {})
+        self.rows.setdefault("task_verdicts", {})
         # D15: the switches, off unless a test turns them on.
         self.agent_switches = outcomes.OFF
 
@@ -605,6 +619,170 @@ class FakeTaskStore:
 
     def set_followup_comment(self, followup_id: str, comment_id: str) -> None:
         self.rows["task_followups"][followup_id]["comment_id"] = comment_id
+
+    # -- Claude on tasks (079) ------------------------------------------------
+
+    def insert_task_ai_usage(self, row: dict[str, Any]) -> None:
+        """079 `task_ai_usage`'s checks."""
+        assert row["job"] in AI_JOBS, row["job"]
+        assert row["outcome"] in AI_OUTCOMES, row["outcome"]
+        assert row["input_tokens"] >= 0 and row["output_tokens"] >= 0
+        assert Decimal(str(row["cost_usd"])) >= 0
+        assert len(row["model"]) <= 100
+        assert set(row) <= {
+            "job",
+            "model",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd",
+            "outcome",
+            "at",
+        }, sorted(row)
+        out = {"id": str(uuid.uuid4()), "at": ai_jobs._now().isoformat(), **row}
+        self.rows["task_ai_usage"][out["id"]] = out
+
+    def task_ai_spend(self, since: datetime) -> dict[str, Any]:
+        """079 `task_ai_spend`: the sums since `since`, as decimal strings."""
+        by_job: dict[str, Decimal] = {}
+        for r in self.rows["task_ai_usage"].values():
+            if _at(r["at"]) >= since:
+                by_job[r["job"]] = by_job.get(r["job"], Decimal(0)) + Decimal(str(r["cost_usd"]))
+        return {
+            "total_usd": str(sum(by_job.values(), Decimal(0))),
+            "by_job": {job: str(usd) for job, usd in by_job.items()},
+        }
+
+    @staticmethod
+    def _draft_check(row: dict[str, Any]) -> None:
+        outcome = row.get("outcome")
+        criteria = row.get("criteria") or []
+        if (
+            row["status"] not in AI_STATUSES
+            or (outcome is not None and not 1 <= len(outcome.strip()) <= 500)
+            or len(criteria) > 5
+            or any(not 1 <= len(c.strip()) <= 200 for c in criteria)
+            or len(row.get("error_public") or "") > 500
+            or (row["status"] == "queued") != (row.get("finished_at") is None)
+            or (row["status"] == "done" and outcome is None)
+        ):
+            raise CheckViolation(f"task_drafts violates a check: {row['status']}")
+
+    def create_draft(self, task_id: str, user_id: str) -> tuple[dict[str, Any], bool]:
+        """079 `task_drafts_one_queued`: the queued one, else a new one."""
+        if task_id not in self.rows["tasks"]:
+            raise _refuse("23503", "violates foreign key constraint")
+        for row in self.rows["task_drafts"].values():
+            if (row["task_id"], row["requested_by"], row["status"]) == (
+                task_id,
+                user_id,
+                "queued",
+            ):
+                return dict(row), False
+        row = {
+            "id": str(uuid.uuid4()),
+            "task_id": task_id,
+            "requested_by": user_id,
+            "status": "queued",
+            "outcome": None,
+            "criteria": [],
+            "error_public": None,
+            "created_at": ai_jobs._now().isoformat(),
+            "finished_at": None,
+        }
+        self.rows["task_drafts"][row["id"]] = row
+        return dict(row), True
+
+    def get_draft(self, draft_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_drafts"].get(draft_id)
+        return dict(row) if row else None
+
+    def finish_draft(self, draft_id: str, values: dict[str, Any]) -> None:
+        row = self.rows["task_drafts"].get(draft_id)
+        if row is None or row["status"] != "queued":
+            return
+        changed = {**row, **values}
+        self._draft_check(changed)
+        row.update(values)
+
+    @staticmethod
+    def _verdict_check(row: dict[str, Any]) -> None:
+        results = row.get("results")
+        done = row["status"] == "done"
+        if (
+            row["status"] not in AI_STATUSES
+            or (results is not None and not (isinstance(results, list) and 1 <= len(results) <= 5))
+            or len(row.get("model") or "") > 100
+            or len(row.get("error_public") or "") > 500
+            or done
+            != (
+                results is not None
+                and row.get("model") is not None
+                and row.get("generated_at") is not None
+            )
+        ):
+            raise CheckViolation(f"task_verdicts violates a check: {row['status']}")
+
+    def claim_verdict(
+        self, task_id: str, submitted_at: str, evidence_id: str, task_updated_at: str
+    ) -> dict[str, Any] | None:
+        """079 `task_verdicts_once`: a new queued reading, else None."""
+        if task_id not in self.rows["tasks"]:
+            raise _refuse("23503", "violates foreign key constraint")
+        for row in self.rows["task_verdicts"].values():
+            if row["task_id"] == task_id and _at(row["submitted_at"]) == _at(submitted_at):
+                return None
+        row = {
+            "id": str(uuid.uuid4()),
+            "task_id": task_id,
+            "submitted_at": submitted_at,
+            "evidence_id": evidence_id,
+            "task_updated_at": task_updated_at,
+            "status": "queued",
+            "results": None,
+            "model": None,
+            "generated_at": None,
+            "error_public": None,
+            "created_at": ai_jobs._now().isoformat(),
+        }
+        self.rows["task_verdicts"][row["id"]] = row
+        return dict(row)
+
+    def get_verdict(self, task_id: str, submitted_at: str) -> dict[str, Any] | None:
+        for row in self.rows["task_verdicts"].values():
+            if row["task_id"] == task_id and _at(row["submitted_at"]) == _at(submitted_at):
+                return dict(row)
+        return None
+
+    def get_verdict_by_id(self, verdict_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_verdicts"].get(verdict_id)
+        return dict(row) if row else None
+
+    def finish_verdict(self, verdict_id: str, values: dict[str, Any]) -> None:
+        row = self.rows["task_verdicts"].get(verdict_id)
+        if row is None or row["status"] != "queued":
+            return
+        changed = {**row, **values}
+        self._verdict_check(changed)
+        row.update(values)
+
+    def expire_queued(self, before: str) -> dict[str, int]:
+        now = ai_jobs._now().isoformat()
+        counts = {"drafts": 0, "verdicts": 0}
+        for row in self.rows["task_drafts"].values():
+            if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
+                row.update(status="failed", error_public=ai_rules.LATE, finished_at=now)
+                counts["drafts"] += 1
+        for row in self.rows["task_verdicts"].values():
+            if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
+                row.update(status="failed", error_public=ai_rules.LATE)
+                counts["verdicts"] += 1
+        return counts
+
+    def delete_drafts_before(self, before: str) -> int:
+        old = [k for k, r in self.rows["task_drafts"].items() if _at(r["created_at"]) < _at(before)]
+        for k in old:
+            del self.rows["task_drafts"][k]
+        return len(old)
 
     # -- task_apply (049), with 047's checks ---------------------------------
 

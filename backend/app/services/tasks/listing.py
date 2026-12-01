@@ -318,6 +318,8 @@ def detail(actor: TaskActor, task_id: str) -> dict[str, Any]:
     out["sign_off_notes"] = service.sign_off_notes(me, row)
     # 012 FR-AGT-FOL-11: the reader's own open check-in.
     out["checkin"] = service.checkin_for(me, row)
+    # 012 FR-AGT-AI-02: Claude's reading of the current submission.
+    out["verdict"] = service.verdict_for(me, row)
     return out
 
 

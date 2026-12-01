@@ -159,50 +159,50 @@ built, gated and released before the next starts.
 
 ### Gates — S3's "done when" includes all of these
 
-- [ ] S2's first five gates (suite, ruff, database, frontend, `config.toml`)
-- [ ] After a fresh reset: `tasks_ai` is `false`, `tasks_ai_budget_usd` is `"25.00"`; the three new tables are empty
-- [ ] Registries (plan §15, S3 column): `len(TASK_ROUTES) == 42`; beat `tasks.*` set adds `tasks-ai-sweep`; `crm_ai.task_draft`/`task_verdict` route to `crm-ai`, `tasks.ai_sweep` to the default queue; sweep fixtures for both draft routes
-- [ ] No module under `app/api` and not `app/domain/tasks/service.py` imports `app.services.crm.claude`, `app.services.crm.ai` or `app.services.tasks.ai`
-- [ ] No test writes a `crm_ai_usage` row for a task job
+- [x] S2's first five gates (suite, ruff, database, frontend, `config.toml`) (1 December 2026, after the review fixes: 6213 passed, 844 skipped; ruff clean; database 828 passed, 16 skipped; frontend build passes, lint 0 errors)
+- [x] After a fresh reset: `tasks_ai` is `false`, `tasks_ai_budget_usd` is `"25.00"`; the three new tables are empty (rechecked 1 December 2026)
+- [x] Registries (plan §15, S3 column): `len(TASK_ROUTES) == 42`; beat `tasks.*` set adds `tasks-ai-sweep`; `crm_ai.task_draft`/`task_verdict` route to `crm-ai`, `tasks.ai_sweep` to the default queue; sweep fixtures for both draft routes
+- [x] No module under `app/api` and not `app/domain/tasks/service.py` imports `app.services.crm.claude`, `app.services.crm.ai` or `app.services.tasks.ai`
+- [x] No test writes a `crm_ai_usage` row for a task job
 
 ### Data and fakes
 
-- [ ] T200 Migration 079, exactly as data-model §9, reversal in the header — `supabase/migrations/079_task_ai.sql`
-- [ ] T201 Fakes: the three tables; the 11 store methods of plan §13.4.3; `insert_task_ai_usage` asserts the 079 checks; `ai_rules.JOBS` mirrored — `backend/tests/tasks_fake.py`
+- [x] T200 Migration 079, exactly as data-model §9, reversal in the header — `supabase/migrations/079_task_ai.sql`
+- [x] T201 Fakes: the three tables; the 11 store methods of plan §13.4.3; `insert_task_ai_usage` asserts the 079 checks; `ai_rules.JOBS` mirrored — `backend/tests/tasks_fake.py`
 
 ### Rules and models
 
-- [ ] T202 [P] `ai_rules` of plan §13.2 and tests (`TestBudget`, `TestChecks`, `TestParts`, `TestVerdictResults`, `TestDraftRefusal` in order, `TestPresentVerdict`) — `backend/app/domain/tasks/ai_rules.py`, `backend/tests/test_task_ai_rules.py`
-- [ ] T203 [P] `TaskDraftOutput`, `TaskVerdictItem`, `TaskVerdictOutput` — `backend/app/schemas/tasks.py`
-- [ ] T204 `SWITCH_KEYS` gains `tasks_ai`; `store.switches()` and its fake read it; `state` adds `may.draft`; edit on purpose the `may` pins (`test_task_outcomes.py:211-222`, `test_task_signoff_routes.py:99-102`); tests — `backend/app/domain/tasks/outcomes.py`, `backend/app/services/tasks/store.py`, `backend/tests/tasks_fake.py`, `backend/tests/test_task_outcomes.py`, `backend/tests/test_task_signoff_routes.py`
+- [x] T202 [P] `ai_rules` of plan §13.2 and tests (`TestBudget`, `TestChecks`, `TestParts`, `TestVerdictResults`, `TestDraftRefusal` in order, `TestPresentVerdict`) — `backend/app/domain/tasks/ai_rules.py`, `backend/tests/test_task_ai_rules.py`
+- [x] T203 [P] `TaskDraftOutput`, `TaskVerdictItem`, `TaskVerdictOutput` — `backend/app/schemas/tasks.py`
+- [x] T204 `SWITCH_KEYS` gains `tasks_ai`; `store.switches()` and its fake read it; `state` adds `may.draft`; edit on purpose the `may` pins (`test_task_outcomes.py:211-222`, `test_task_signoff_routes.py:99-102`); tests — `backend/app/domain/tasks/outcomes.py`, `backend/app/services/tasks/store.py`, `backend/tests/tasks_fake.py`, `backend/tests/test_task_outcomes.py`, `backend/tests/test_task_signoff_routes.py`
 
 ### Services and jobs
 
-- [ ] T205 The 11 store functions of plan §13.4.3 — `backend/app/services/tasks/store.py`
-- [ ] T206 `ai_budget.gate`, `ai.call` (plan §13.4); tests with `FakeClaude` and fixed rates (`test_crm_ai_budget.py:40-50` pattern): `TestGate`, `TestTwoAttempts`, `TestUsageRows` (one per attempt, outcomes, cost), `TestBudget` (spend at the budget skips before calling), `TestNotConfigured`, `TestQuoting` (data blocks, phones stripped), `TestNoMasking` — `backend/app/services/tasks/ai_budget.py`, `backend/app/services/tasks/ai.py`, `backend/tests/test_task_ai_wrapper.py`
-- [ ] T207 `ai_jobs.draft`, `verdict`, `sweep` (plan §13.6); tests `test_task_ai_jobs.py`: `TestDraft`, `TestVerdict` (current submission only; evidence gone; private; one result per check), `TestRequesterLevel` (a requester lowered below level 5 or deactivated after the submission: `skipped`, no Claude call), `TestSkippedAndFailed`, `TestSweep` — `backend/app/services/tasks/ai_jobs.py`, `backend/tests/test_task_ai_jobs.py`
-- [ ] T208 `crm_ai.task_draft`, `crm_ai.task_verdict`, `tasks.ai_sweep`; imports; beat entry; edit the beat set; tests `test_task_ai_celery.py` (routing, registration, ids-only signatures, beat entry) — `backend/app/tasks/task_ai.py`, `backend/app/tasks/__init__.py`, `backend/app/tasks/task_jobs.py`, `backend/app/worker.py`, `backend/tests/test_task_ai_celery.py`, `backend/tests/test_task_review.py`
-- [ ] T209 Service: `request_draft` (one queued draft per task and requester), `read_draft`, `verdict_for`; `submit_task` claims and queues a reading only when the requester is active at level 5; `delete_comment` keeps sign-off notes; `listing.detail` `verdict` — `backend/app/domain/tasks/service.py`, `backend/app/services/tasks/listing.py`
+- [x] T205 The 11 store functions of plan §13.4.3 — `backend/app/services/tasks/store.py`
+- [x] T206 `ai_budget.gate`, `ai.call` (plan §13.4); tests with `FakeClaude` and fixed rates (`test_crm_ai_budget.py:40-50` pattern): `TestGate`, `TestTwoAttempts`, `TestUsageRows` (one per attempt, outcomes, cost), `TestBudget` (spend at the budget skips before calling), `TestNotConfigured`, `TestQuoting` (data blocks, phones stripped), `TestNoMasking` — `backend/app/services/tasks/ai_budget.py`, `backend/app/services/tasks/ai.py`, `backend/tests/test_task_ai_wrapper.py`
+- [x] T207 `ai_jobs.draft`, `verdict`, `sweep` (plan §13.6); tests `test_task_ai_jobs.py`: `TestDraft`, `TestVerdict` (current submission only; evidence gone; private; one result per check), `TestRequesterLevel` (a requester lowered below level 5 or deactivated after the submission: `skipped`, no Claude call), `TestSkippedAndFailed`, `TestSweep` — `backend/app/services/tasks/ai_jobs.py`, `backend/tests/test_task_ai_jobs.py`
+- [x] T208 `crm_ai.task_draft`, `crm_ai.task_verdict`, `tasks.ai_sweep`; imports; beat entry; edit the beat set; tests `test_task_ai_celery.py` (routing, registration, ids-only signatures, beat entry) — `backend/app/tasks/task_ai.py`, `backend/app/tasks/__init__.py`, `backend/app/tasks/task_jobs.py`, `backend/app/worker.py`, `backend/tests/test_task_ai_celery.py`, `backend/tests/test_task_review.py`
+- [x] T209 Service: `request_draft` (one queued draft per task and requester), `read_draft`, `verdict_for`; `submit_task` claims and queues a reading only when the requester is active at level 5; `delete_comment` keeps sign-off notes; `listing.detail` `verdict` — `backend/app/domain/tasks/service.py`, `backend/app/services/tasks/listing.py`
 
 ### Routes, settings, sweeps
 
-- [ ] T210 The two draft routes and `ROUTERS`; `len(TASK_ROUTES) == 42`; tests `test_task_draft_routes.py`: `TestRequest` (202, one job queued with ids only — `CapturedCelery`, `crm_ai_fakes.py:322-345`; asking again while queued returns the same draft id and queues nothing), `TestRefusals` in the order of contracts §8.3, `TestNeverPrivate`, `TestOff`, `TestRead` (another person's draft 404) — `backend/app/api/tasks/drafts.py`, `backend/app/api/tasks/__init__.py`, `backend/tests/test_task_routes.py`, `backend/tests/test_task_draft_routes.py`
-- [ ] T211 Widen the AST test to forbid `app.services.tasks.ai` in `app/api` and the three Claude modules in `app/domain/tasks/service.py` — `backend/tests/test_crm_ai_jobs.py`
-- [ ] T212 `tasks_ai_budget_usd` validator; tests (25, "25.5" → "25.50", 0, 10000 accepted; -1, 10001, true, "abc" refused) — `backend/app/api/admin.py`, `backend/tests/test_task_agent_settings.py`
-- [ ] T213 Sweep fixtures: `("POST", f"{TASKS}/{{id}}/draft-outcome")` with `_each`; `("GET", f"{TASKS}/{{id}}/draft-outcome/{{draft_id}}")` with a draft of `creator`'s on each task, `must_404` for all of `TEN` — `backend/tests/test_task_privacy_sweep.py`
-- [ ] T214 Pinned shape: `sign_off.may.draft`; `TestNotesKept` (FR-AGT-REV-11) — `backend/tests/test_task_create_interface.py`, `backend/tests/test_task_signoff_routes.py`
-- [ ] T215 Database tests `test_task_ai_db.py`: `TestUsageChecks`, `TestSpend` (sums by month and job; quiet month zero), `TestDraftChecks` (incl. `task_drafts_one_queued`), `TestVerdictChecks` (one per submission), `TestLockdown`, `TestSettings` — `backend/tests/db/test_task_ai_db.py`
+- [x] T210 The two draft routes and `ROUTERS`; `len(TASK_ROUTES) == 42`; tests `test_task_draft_routes.py`: `TestRequest` (202, one job queued with ids only — `CapturedCelery`, `crm_ai_fakes.py:322-345`; asking again while queued returns the same draft id and queues nothing), `TestRefusals` in the order of contracts §8.3, `TestNeverPrivate`, `TestOff`, `TestRead` (another person's draft 404) — `backend/app/api/tasks/drafts.py`, `backend/app/api/tasks/__init__.py`, `backend/tests/test_task_routes.py`, `backend/tests/test_task_draft_routes.py`
+- [x] T211 Widen the AST test to forbid `app.services.tasks.ai` in `app/api` and the three Claude modules in `app/domain/tasks/service.py` — `backend/tests/test_crm_ai_jobs.py`
+- [x] T212 `tasks_ai_budget_usd` validator; tests (25, "25.5" → "25.50", 0, 10000 accepted; -1, 10001, true, "abc" refused) — `backend/app/api/admin.py`, `backend/tests/test_task_agent_settings.py`
+- [x] T213 Sweep fixtures: `("POST", f"{TASKS}/{{id}}/draft-outcome")` with `_each`; `("GET", f"{TASKS}/{{id}}/draft-outcome/{{draft_id}}")` with a draft of `creator`'s on each task, `must_404` for all of `TEN` — `backend/tests/test_task_privacy_sweep.py`
+- [x] T214 Pinned shape: `sign_off.may.draft`; `TestNotesKept` (FR-AGT-REV-11) — `backend/tests/test_task_create_interface.py`, `backend/tests/test_task_signoff_routes.py`
+- [x] T215 Database tests `test_task_ai_db.py`: `TestUsageChecks`, `TestSpend` (sums by month and job; quiet month zero), `TestDraftChecks` (incl. `task_drafts_one_queued`), `TestVerdictChecks` (one per submission), `TestLockdown`, `TestSettings` — `backend/tests/db/test_task_ai_db.py`
 
 ### Web
 
-- [ ] T216 Types and client of contracts §8.8 — `frontend/lib/api/task-types.ts`, `frontend/lib/api/tasks.ts`
-- [ ] T217 "Draft with Claude" and "Claude's reading" (plan §13.10) — `frontend/components/tasks/task-panel.tsx`
+- [x] T216 Types and client of contracts §8.8 — `frontend/lib/api/task-types.ts`, `frontend/lib/api/tasks.ts`
+- [x] T217 "Draft with Claude" and "Claude's reading" (plan §13.10) — `frontend/components/tasks/task-panel.tsx`
 
 ### D — Docs and amendments (S3)
 
-- [ ] T230 How it works: the wrapper, budget, jobs, tables, the worker — `docs/architecture/tasks.md`
-- [ ] T231 What people see: drafting, the reading, the budget sentence, notes kept — `docs/guides/10-tasks.md`
-- [ ] T232 Amend `008` T7, TP-22, §2.2 (FR-AGT-CHG-07) and FR-TASK-DEL-04 (FR-AGT-CHG-10) — `specs/008-tasks/spec.md`
+- [x] T230 How it works: the wrapper, budget, jobs, tables, the worker — `docs/architecture/tasks.md`
+- [x] T231 What people see: drafting, the reading, the budget sentence, notes kept — `docs/guides/10-tasks.md`
+- [x] T232 Amend `008` T7, TP-22, §2.2 (FR-AGT-CHG-07) and FR-TASK-DEL-04 (FR-AGT-CHG-10) — `specs/008-tasks/spec.md`
 
 ### Owner and release (S3)
 

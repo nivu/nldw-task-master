@@ -64,7 +64,7 @@ class Switches:
 
 OFF: Final = Switches()
 #: The app_settings keys that take only true or false (FR-AGT-ROLL-03).
-SWITCH_KEYS: Final = ("tasks_agent_followups",)
+SWITCH_KEYS: Final = ("tasks_agent_followups", "tasks_ai")
 
 
 def clean(outcome: Any, criteria: Any) -> tuple[str | None, list[str]]:
@@ -226,23 +226,27 @@ def state(
     requester_level: int = 0,
     switches: Switches = OFF,
 ) -> dict[str, Any]:
-    """FR-AGT-REV-09, FR-AGT-FOL-10 — `TaskOut.sign_off`: whether the task
-    needs sign-off, since when it is submitted, whether the agent follows it,
-    and what this reader may do now."""
+    """FR-AGT-REV-09, FR-AGT-FOL-10, FR-AGT-AI-01 — `TaskOut.sign_off`:
+    whether the task needs sign-off, since when it is submitted, whether the
+    agent follows it, and what this reader may do now."""
     needed = needs_sign_off(task, requester_active)
     is_open = task.get("status") in rules.OPEN
     mine = task.get("created_by") == viewer_id
     submitted = task.get("submitted_at")
+    set_outcome = change_refusal(task, viewer_id, level) is None
     return {
         "needed": needed,
         "submitted_at": submitted,
         "follow": task.get("follow") is not False,
         "following": follows(task, requester_active, requester_level, switches),
         "may": {
-            "set_outcome": change_refusal(task, viewer_id, level) is None,
+            "set_outcome": set_outcome,
             "submit": needed and is_open and not submitted and task.get("assignee_id") == viewer_id,
             "approve": needed and is_open and mine,
             "send_back": needed and mine and bool(submitted),
             "set_follow": switches.followups and mine and needed and is_open,
+            "draft": switches.ai
+            and set_outcome
+            and task.get("assignee_id") != task.get("created_by"),
         },
     }
