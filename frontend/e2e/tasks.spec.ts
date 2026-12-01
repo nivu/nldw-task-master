@@ -118,7 +118,7 @@ test("journey 4.2: one line, previewed, saved with Enter, in the assignee's My T
   await page.context().clearCookies();
   await signIn(page, PEOPLE.lead);
   await page.goto("/tasks");
-  await expect(page.getByRole("button", { name: title })).toBeVisible();
+  await expect(page.getByRole("button", { name: title, exact: true })).toBeVisible();
 });
 
 test("a question keeps Save disabled until it is answered", async ({ page }) => {
@@ -148,13 +148,15 @@ test("journey 4.5: a CRM-only seller opens My Tasks from the CRM and adds a priv
   await expect(preview).toContainText("Visible to: only you");
   await preview.getByRole("button", { name: "Save" }).click();
   // On the open page at once, without a reload (FR-TASK-ADD-06).
-  await expect(page.getByRole("button", { name: title })).toBeVisible();
+  await expect(page.getByRole("button", { name: title, exact: true })).toBeVisible();
 });
 
 test("keyboard only: q, type, Enter, each control with a visible focus ring", async ({ page }) => {
   const title = `Read the contract ${Date.now().toString(36)}`;
   await signIn(page, PEOPLE.user);
   await page.goto("/tasks");
+  // The box mounts once /me answers; q pressed before that has nothing to focus.
+  await expect(quickAdd(page)).toBeVisible();
   await page.locator("body").focus();
   await page.keyboard.press("q");
   await expect(quickAdd(page)).toBeFocused();
@@ -165,7 +167,7 @@ test("keyboard only: q, type, Enter, each control with a visible focus ring", as
   await focusIsVisible(page);
   await quickAdd(page).focus();
   await page.keyboard.press("Enter");
-  const row = page.getByRole("button", { name: title });
+  const row = page.getByRole("button", { name: title, exact: true });
   await expect(row).toBeVisible();
   await row.focus();
   await focusIsVisible(page);
@@ -198,6 +200,7 @@ test("a collapsed sidebar keeps quick add: q expands it and focuses the box", as
   await signIn(page, PEOPLE.user);
   await page.goto("/tasks");
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quick add a task (shortcut q)" })).toBeVisible();
   await page.locator("body").focus();
   await page.keyboard.press("q");
   await expect(quickAdd(page)).toBeFocused();
@@ -227,7 +230,7 @@ test("a filtered My Tasks page shows a new task only when the filter matches it"
   await quickAdd(page).fill(`${matching} #${tag}`);
   await expect(page.locator('[data-testid="quick-add-preview"]:visible')).toContainText(`#${tag}`);
   await quickAdd(page).press("Enter");
-  await expect(page.getByRole("button", { name: matching })).toBeVisible();
+  await expect(page.getByRole("button", { name: matching, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: other })).toHaveCount(0);
 });
 
