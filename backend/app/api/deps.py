@@ -262,7 +262,7 @@ CurrentUserDep = Annotated[CurrentUser, Depends(current_user)]
 def require_lead(user: CurrentUserDep) -> CurrentUser:
     """Guards the team view and the approval queue — FR-LEAD, FR-APPR-02."""
     if not user.is_lead:
-        raise ProblemDetail(403, "Only a lead can see the team view.")
+        raise ProblemDetail(403, "Only a lead, manager or admin can do that.")
     return user
 
 

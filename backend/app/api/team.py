@@ -208,7 +208,7 @@ def flag_unrecognised(payload: UnrecognisedFlag, user: LeadDep) -> dict:
 def my_reports(user: CurrentUserDep) -> list[dict]:
     """The people this lead is responsible for — used to populate pickers."""
     if not user.is_lead:
-        raise ProblemDetail(403, "Only a lead can see the team view.")
+        raise ProblemDetail(403, "Only a lead, manager or admin can do that.")
     return [
         {"id": person["id"], "display_name": person["display_name"]} for person in _population(user)
     ]

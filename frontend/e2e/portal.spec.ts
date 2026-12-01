@@ -298,16 +298,20 @@ test.describe("the management layer (spec 003)", () => {
     await expect(page.getByRole("tab", { name: "Resources" })).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(/COGS|margin|cost rate/i);
 
-    // Hiding the tab is tidiness; the refusal is the check that matters.
+    // FR-ROLE-07: a lead runs projects too, but never with money in sight.
     await page.goto("/projects");
-    await expect(page.getByText(/Only a manager or admin can do that/i)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+    await expect(page.getByLabel(/Revenue/)).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/COGS|margin|cost rate|revenue/i);
   });
 
   test("a plain user gets no Projects navigation and is refused directly", async ({ page }) => {
     await signIn(page, PEOPLE.otherUser);
     await expect(page.locator("header").getByRole("link", { name: "Projects" })).toHaveCount(0);
     await page.goto("/projects");
-    await expect(page.getByText(/Only a manager or admin can do that/i)).toBeVisible();
+    // Since leads run projects (FR-ROLE-07), the refusal is the lead-tier one.
+    await expect(page.getByRole("alert").filter({ hasText: /Only a lead, manager or admin can do that/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Projects" })).toHaveCount(0);
   });
 
   test("the timesheet offers activities and asks what was done (FR-TIME-11/12)", async ({ page }) => {
@@ -448,7 +452,12 @@ test.describe("org operations (spec 006)", () => {
     await page.goto("/admin");
     await page.getByRole("tab", { name: "Holidays" }).click();
     await expect(page.getByText("Locations", { exact: true }).first()).toBeVisible();
-    await expect(page.getByLabel("Applies to")).toBeVisible();
+    // FR-LOC-02: both ways of declaring a holiday (one at a time, and the
+    // FR-HOL-08 paste box) let the admin choose where it applies.
+    const appliesTo = page.getByLabel("Applies to");
+    await expect(appliesTo).toHaveCount(2);
+    await expect(appliesTo.nth(0)).toBeVisible();
+    await expect(appliesTo.nth(1)).toBeVisible();
     await page.getByRole("tab", { name: "Checklists" }).click();
     await expect(page.getByText("Start a checklist")).toBeVisible();
     await page.getByRole("tab", { name: "Notifications" }).click();
