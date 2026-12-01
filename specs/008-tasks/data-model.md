@@ -383,7 +383,9 @@ CRM link left fails here too (FR-TASK-DATA-05).
 ### 5.2 `task_apply(p_actor jsonb, p_ops jsonb) RETURNS jsonb` — TQ-02, FR-TASK-DATA-10 (049)
 
 - `p_actor`: `{"user_id", "kind": "user"|"system"|"import", "channel":
-  "web"|"mcp"|null}`, plus `"suggestion_id": uuid` only when the caller set
+  "web"|"mcp"|null}` (*amended 1 December 2026 by `012` FR-AGT-CHG-06: a
+  fourth kind, `agent`, for the task agent's approval only; `task_apply`
+  refuses it anything else, `012` data-model §10.2*), plus `"suggestion_id": uuid` only when the caller set
   one (contracts §4, `TaskActor.as_rpc()`). It has **no** `workspace_id`: a
   task write's workspace is always the row's. `task_apply` sets `crm.actor` to
   `p_actor` unchanged (transaction-local), so `crm_audit_row()` audits each

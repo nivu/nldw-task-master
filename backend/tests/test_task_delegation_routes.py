@@ -611,4 +611,4 @@ class TestNoNewReminder:
 def test_the_cast_is_signed_in_as_themselves(world):
     """The fixture raises the cast's level, not their identity."""
     r = world.http.get("/api/v1/me", headers=as_(ID["creator"]))
-    assert r.json()["tasks"] == {"level": 2}
+    assert r.json()["tasks"] == {"level": 2, "goals": False}

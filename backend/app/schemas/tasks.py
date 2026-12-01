@@ -97,6 +97,9 @@ class TaskPatch(BaseModel):
     # 012 S2 (FR-AGT-FOL-10): "Agent follows up"; null changes nothing. Set
     # by the task's requester only.
     follow: bool | None = None
+    # 012 S4 (FR-AGT-AUTO-05): "Routine", the agent may approve it; null
+    # changes nothing. Set by the task's requester only.
+    routine: bool | None = None
     expect_updated_at: datetime | None = None
 
 
@@ -238,3 +241,61 @@ class TaskVerdictOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     results: list[TaskVerdictItem] = Field(min_length=1, max_length=5)
+
+
+# ---------------------------------------------------------------------------
+# Spec 012 S4 — goals (contracts §9.5, §9.7; plan §14.7)
+# ---------------------------------------------------------------------------
+
+
+class TaskGoalIn(BaseModel):
+    """Contracts §9.5 `POST /tasks/goals` — the goal typed (FR-AGT-AUTO-02)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    goal: str = Field(min_length=1, max_length=1_000)
+
+
+class TaskGoalDraftIn(BaseModel):
+    """Contracts §9.5 — a proposal as the requester edited it; a null
+    `assignee_id` means the requester."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+    outcome: str = Field(min_length=1, max_length=500)
+    criteria: list[str] = Field(default_factory=list, max_length=5)
+    assignee_id: UUID | None = None
+    due_on: date | None = None
+
+
+class TaskGoalConfirmIn(BaseModel):
+    """Contracts §9.5 `POST /tasks/goals/{goal_id}/confirm` — the proposal,
+    and its edited draft when it was edited."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    index: int = Field(ge=0)
+    draft: TaskGoalDraftIn | None = None
+
+
+class TaskGoalDropIn(BaseModel):
+    """Contracts §9.5 `POST /tasks/goals/{goal_id}/drop` — the proposal."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    index: int = Field(ge=0)
+
+
+class TaskGoalItem(BaseModel):
+    """FR-AGT-AUTO-02 — one proposed task; `assignee` is a number from the
+    people list."""
+
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+    outcome: str = Field(min_length=1, max_length=500)
+    criteria: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(max_length=5)
+    assignee: int | None = Field(default=None, ge=1)
+
+
+class TaskGoalOutput(BaseModel):
+    """FR-AGT-AUTO-02 — at most eight proposed tasks."""
+
+    model_config = ConfigDict(extra="forbid")
+    tasks: list[TaskGoalItem] = Field(min_length=1, max_length=8)

@@ -92,6 +92,9 @@ export interface TaskSignOff {
   follow: boolean;
   /** Spec 012 FR-AGT-FOL-01: the task agent follows this task now. */
   following: boolean;
+  /** Spec 012 FR-AGT-AUTO-05: the task agent approves it when Claude reads
+   *  every check as met. */
+  routine: boolean;
   may: {
     set_outcome: boolean;
     submit: boolean;
@@ -100,6 +103,8 @@ export interface TaskSignOff {
     set_follow: boolean;
     /** Spec 012 FR-AGT-AI-01: "Draft with Claude" is offered. */
     draft: boolean;
+    /** Spec 012 FR-AGT-AUTO-05: the routine checkbox is offered. */
+    set_routine: boolean;
   };
 }
 
@@ -123,6 +128,34 @@ export interface TaskDraft {
   outcome: string | null;
   criteria: string[];
   error: string | null;
+}
+
+/** Spec 012 contracts §9.5 — one task Claude proposes for a goal. */
+export interface TaskGoalCandidate {
+  index: number;
+  title: string;
+  outcome: string;
+  criteria: string[];
+  assignee: { id: string; name: string } | null;
+  handled: boolean;
+}
+
+/** Spec 012 contracts §9.5 — GET /tasks/goals/{goal_id}. */
+export interface TaskGoal {
+  status: "queued" | "ready" | "failed" | "skipped" | "closed";
+  candidates: TaskGoalCandidate[];
+  error: string | null;
+}
+
+/** Spec 012 contracts §9.5 — a proposal as edited before it is confirmed. */
+export interface TaskGoalDraftIn {
+  title: string;
+  outcome: string;
+  criteria: string[];
+  /** Null means the requester. */
+  assignee_id: string | null;
+  /** YYYY-MM-DD */
+  due_on: string | null;
 }
 
 /** Spec 012 contracts §7.3 — the reader's open check-in on the task. */
@@ -174,6 +207,8 @@ export interface TaskSettings {
 export interface TaskHistoryEntry {
   at: string;
   actor_name: string | null;
+  /** Spec 012 contracts §9.3: the audit row's actor label. */
+  actor_kind: "user" | "system" | "import" | "sync" | "agent" | null;
   action: string;
   changes: { field: string; before: unknown; after: unknown }[];
 }
@@ -295,6 +330,8 @@ export interface TaskPatch {
   criteria?: string[];
   /** Spec 012 FR-AGT-FOL-10: the requester only. */
   follow?: boolean;
+  /** Spec 012 FR-AGT-AUTO-05: the requester only. */
+  routine?: boolean;
   expect_updated_at?: string;
 }
 

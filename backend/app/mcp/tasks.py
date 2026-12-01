@@ -136,7 +136,9 @@ async def task_update(
     switched on for them; a task with an outcome that someone else is doing
     is marked done only by the person who asked for it. changes may also hold
     follow (whether the task agent follows up the task; only the person who
-    asked for it changes it)."""
+    asked for it changes it) and routine (whether the task agent approves it
+    when Claude reads every check as met; only the person who asked for it
+    changes it, and turning it on needs an outcome)."""
     body = dict(changes)
     if expect_updated_at is not None:
         body["expect_updated_at"] = expect_updated_at

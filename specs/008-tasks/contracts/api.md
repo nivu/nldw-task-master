@@ -224,7 +224,7 @@ class TaskCreate(BaseModel):
 @dataclass(frozen=True)
 class TaskActor:
     user: CurrentUser                       # app.api.deps.CurrentUser (staff or crm_only)
-    kind: Literal["user", "system", "import"] = "user"
+    kind: Literal["user", "system", "import", "agent"] = "user"   # "agent": 012 FR-AGT-CHG-06
     channel: Literal["web", "mcp", "slack"] | None = None   # "slack": 012 FR-AGT-CHG-11
     suggestion_id: UUID | None = None       # set only by 009's Review Queue approval
 
@@ -244,7 +244,10 @@ rule-2 fields and leave the rest at their defaults.
 the web route from the request (`channel="web"`), a task tool's route with
 `channel="mcp"`, the Life OS import with `kind="import"`, the purge job with
 `kind="system"`, and (`012` FR-AGT-CHG-11, amended 1 December 2026) a
-check-in answered from Slack with `channel="slack"`. **009 builds `TaskActor(user=ctx.user, kind="user",
+check-in answered from Slack with `channel="slack"`, and (`012`
+FR-AGT-CHG-06, amended 1 December 2026) the task agent's approval of a
+routine task with `kind="agent"`, acting for the task's requester, with no
+channel. **009 builds `TaskActor(user=ctx.user, kind="user",
 channel=<"web" or "mcp", the request's>, suggestion_id=<the item's id>)`**
 from `app.domain.tasks.service` and passes that, not a `CrmContext`.
 `as_rpc()` gives `task_apply`'s `p_actor` (data-model §5.2): `user_id`,

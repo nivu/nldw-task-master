@@ -1,5 +1,6 @@
-"""The agent's daily message — spec 012 FR-AGT-FOL-03, -06, -08; contracts
-§7.5; plan §12.2.3; `domain/tasks/agent_text`.
+"""The agent's daily message — spec 012 FR-AGT-FOL-03, -06, -08,
+FR-AGT-AUTO-01, -03; contracts §7.5, §9.8; plan §12.2.3, §14.6;
+`domain/tasks/agent_text`.
 """
 
 from __future__ import annotations
@@ -96,6 +97,9 @@ class TestCompose:
             ),
             more_time=((task(3), followup(answer="more_time", answer_due_on=date(2026, 12, 12))),),
             unanswered=((task(4), followup()),),
+            # S4 (plan §14.6): every heading is in this message.
+            approved=((task(5), {"id": "v5"}),),
+            week={"approved": [task(6)], "waiting": [], "blocked": []},
         )
         text, blocks = compose(decisions=d)
         sections = texts(blocks)
@@ -216,3 +220,49 @@ class TestText:
 
     def test_the_subject_carries_no_title(self):
         assert agent_text.SUBJECT == "Your tasks today, from the task agent"
+
+
+class TestApprovedAndWeek:
+    """S4 — "Approved by the agent" names the task and its assignee; "Last
+    week" names tasks only, by list, and nobody is counted."""
+
+    def test_approved_by_the_agent(self):
+        d = agent.Decisions(approved=((task(1), {"id": "v1"}),))
+        text, blocks = compose(decisions=d)
+        assert texts(blocks)[1] == (
+            f"*Approved by the agent*\n• <{BASE}/tasks?task=t1|Task 1> — Deepika"
+        )
+        assert "Approved by the agent\n- Task 1 — Deepika" in text
+
+    def test_the_week_lists_titles_only(self):
+        week = {
+            "approved": [task(1)],
+            "waiting": [task(2, submitted_at="2026-12-01T05:00:00+00:00")],
+            "blocked": [task(3)],
+        }
+        text, blocks = compose(decisions=agent.Decisions(week=week))
+        assert texts(blocks)[1] == (
+            "*Last week*\n_Approved_\n"
+            f"• <{BASE}/tasks?task=t1|Task 1>\n_Waiting for you_\n"
+            f"• <{BASE}/tasks?task=t2|Task 2>\n_Reported blocked_\n"
+            f"• <{BASE}/tasks?task=t3|Task 3>"
+        )
+        part = text.split("Last week\n")[1].split("\n\n")[0]
+        assert part == (
+            f"Approved\n- Task 1\n  {BASE}/tasks?task=t1\n"
+            f"Waiting for you\n- Task 2\n  {BASE}/tasks?task=t2\n"
+            f"Reported blocked\n- Task 3\n  {BASE}/tasks?task=t3"
+        )
+
+    def test_an_empty_list_has_no_label(self):
+        week = {"approved": [], "waiting": [task(2)], "blocked": []}
+        text, _ = compose(decisions=agent.Decisions(week=week))
+        assert "Waiting for you" in text
+        assert "Approved\n" not in text and "Reported blocked" not in text
+
+    def test_empty_only_without_approvals_and_week(self):
+        assert agent.Decisions().empty()
+        assert not agent.Decisions(approved=((task(1), {}),)).empty()
+        assert not agent.Decisions(
+            week={"approved": [], "waiting": [task(1)], "blocked": []}
+        ).empty()

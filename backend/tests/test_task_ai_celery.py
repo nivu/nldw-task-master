@@ -55,3 +55,25 @@ class TestBeat:
     def test_no_beat_entry_calls_claude_directly(self):
         tasks = {v["task"] for v in celery_app.conf.beat_schedule.values()}
         assert not tasks & {"crm_ai.task_draft", "crm_ai.task_verdict"}
+
+
+class TestS4:
+    """Spec 012 S4 (contracts §9.6; plan §15): `crm_ai.task_goal` on
+    `crm-ai` with a goal id; `tasks.agent_approve` on the default queue with
+    a reading's id; neither on beat."""
+
+    def test_routing(self):
+        router = celery_app.amqp.router
+        assert router.route({}, "crm_ai.task_goal")["queue"].name == CRM_AI_QUEUE
+        assert router.route({}, "tasks.agent_approve")["queue"].name == "celery"
+
+    def test_registered_with_one_id_each(self):
+        assert {"crm_ai.task_goal", "tasks.agent_approve"} <= set(celery_app.tasks)
+        assert list(inspect.signature(task_ai.task_goal.run).parameters) == ["goal_id"]
+        assert list(inspect.signature(task_jobs.agent_approve.run).parameters) == ["verdict_id"]
+        assert task_ai.task_goal.ignore_result is True
+        assert (task_ai.task_goal.soft_time_limit, task_ai.task_goal.time_limit) == (150, 180)
+
+    def test_not_on_beat(self):
+        tasks = {v["task"] for v in celery_app.conf.beat_schedule.values()}
+        assert not tasks & {"crm_ai.task_goal", "tasks.agent_approve"}

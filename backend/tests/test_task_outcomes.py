@@ -1,5 +1,6 @@
 """Outcomes and sign-off, the pure rules — spec 012 FR-AGT-OUT-01 to -03,
-FR-AGT-REV-01 to -09, FR-AGT-FOL-01, -10; `domain/tasks/outcomes`.
+FR-AGT-REV-01 to -09, FR-AGT-FOL-01, -10, FR-AGT-AUTO-02, -05;
+`domain/tasks/outcomes`.
 
 Nav asked for the task; Dee is doing it.
 """
@@ -206,6 +207,7 @@ class TestState:
             "submitted_at": None,
             "follow": True,
             "following": False,
+            "routine": False,
             "may": {
                 "set_outcome": False,
                 "submit": True,
@@ -213,6 +215,7 @@ class TestState:
                 "send_back": False,
                 "set_follow": False,
                 "draft": False,
+                "set_routine": False,
             },
         }
 
@@ -224,6 +227,7 @@ class TestState:
             "send_back": False,
             "set_follow": False,
             "draft": False,
+            "set_routine": False,
         }
         assert outcomes.state(task(**SUBMITTED), NAV, 5, True)["may"] == {
             "set_outcome": False,
@@ -232,6 +236,7 @@ class TestState:
             "send_back": True,
             "set_follow": False,
             "draft": False,
+            "set_routine": False,
         }
 
     def test_a_bystander_may_do_nothing(self):
@@ -291,7 +296,11 @@ class TestFollows:
         assert outcomes.follow_refusal(task(status="done"), NAV) is None
 
     def test_the_switch_keys(self):
-        assert outcomes.SWITCH_KEYS == ("tasks_agent_followups", "tasks_ai")
+        assert outcomes.SWITCH_KEYS == (
+            "tasks_agent_followups",
+            "tasks_ai",
+            "tasks_agent_approvals",
+        )
         assert outcomes.OFF == outcomes.Switches(followups=False, ai=False, approvals=False)
 
 
@@ -322,3 +331,126 @@ class TestFollowState:
         for values in ({"status": "done"}, {"assignee_id": NAV}):
             out = outcomes.state(task(**values), NAV, 5, True, requester_level=5, switches=ON)
             assert (out["following"], out["may"]["set_follow"]) == (False, False)
+
+
+APPROVING = outcomes.Switches(followups=True, ai=True, approvals=True)
+
+
+class TestRoutine:
+    """FR-AGT-AUTO-05 — who turns "Routine" on or off, and when."""
+
+    def _on(self, actor=NAV, level=5, switches=APPROVING, outcome="x", **values):
+        return outcomes.routine_refusal(
+            task(**values), actor, level, switches, turning_on=True, outcome_after=outcome
+        )
+
+    def test_the_requester_turns_it_on(self):
+        assert self._on() is None
+
+    @pytest.mark.parametrize(
+        ("kwargs", "refusal"),
+        [
+            ({"workspace_id": "ws"}, (422, outcomes.CRM_TASK)),
+            ({"actor": DEE}, (403, outcomes.REQUESTER_SETS)),
+            ({"level": 4}, (403, outcomes.NOT_ON)),
+            ({"switches": outcomes.Switches(ai=True)}, (403, outcomes.ROUTINE_SWITCH_OFF)),
+            ({"outcome": None}, (422, outcomes.ROUTINE_NEEDS_OUTCOME)),
+            ({"status": "done"}, (422, outcomes.CLOSED)),
+            (SUBMITTED, (422, outcomes.SEND_BACK_FIRST)),
+        ],
+    )
+    def test_turning_it_on_is_refused(self, kwargs, refusal):
+        assert self._on(**kwargs) == refusal
+
+    def test_refusals_in_order(self):
+        # A CRM task, then not the requester, before anything else.
+        assert self._on(workspace_id="ws", actor=DEE, level=4) == (422, outcomes.CRM_TASK)
+        assert self._on(actor=DEE, level=4, outcome=None) == (403, outcomes.REQUESTER_SETS)
+        assert self._on(level=4, switches=outcomes.OFF) == (403, outcomes.NOT_ON)
+        assert self._on(switches=outcomes.OFF, outcome=None) == (
+            403,
+            outcomes.ROUTINE_SWITCH_OFF,
+        )
+
+    def test_turning_it_off_needs_no_level_switch_or_open_task(self):
+        for values in ({}, {"status": "done"}, SUBMITTED):
+            assert (
+                outcomes.routine_refusal(
+                    task(**values), NAV, 0, outcomes.OFF, turning_on=False, outcome_after=None
+                )
+                is None
+            )
+
+    def test_turning_it_off_is_still_the_requesters(self):
+        assert outcomes.routine_refusal(
+            task(), DEE, 5, APPROVING, turning_on=False, outcome_after="x"
+        ) == (403, outcomes.REQUESTER_SETS)
+
+
+class TestPlan:
+    """FR-AGT-AUTO-02 — `/me` `tasks.goals` and who may plan a goal."""
+
+    def test_level_5_with_claude_and_approvals_on(self):
+        assert outcomes.may_plan(5, APPROVING)
+        assert outcomes.plan_refusal(5, APPROVING) is None
+
+    @pytest.mark.parametrize(
+        "switches",
+        [outcomes.OFF, outcomes.Switches(ai=True), outcomes.Switches(approvals=True)],
+    )
+    def test_off_without_both_switches(self, switches):
+        assert not outcomes.may_plan(5, switches)
+        assert outcomes.plan_refusal(5, switches) == (403, outcomes.PLAN_OFF)
+
+    def test_below_level_5(self):
+        assert not outcomes.may_plan(4, APPROVING)
+        assert outcomes.plan_refusal(4, APPROVING) == (403, outcomes.NOT_ON)
+        assert outcomes.plan_refusal(4, outcomes.OFF) == (403, outcomes.NOT_ON)
+
+
+class TestRoutineState:
+    """FR-AGT-AUTO-05 — `sign_off.routine` and `may.set_routine`."""
+
+    def test_off_by_default(self):
+        out = outcomes.state(task(), NAV, 5, True, requester_level=5)
+        assert (out["routine"], out["may"]["set_routine"]) == (False, False)
+
+    def test_the_requester_may_set_it_with_both_switches_on(self):
+        out = outcomes.state(task(routine=True), NAV, 5, True, switches=APPROVING)
+        assert (out["routine"], out["may"]["set_routine"]) == (True, True)
+
+    @pytest.mark.parametrize(
+        ("values", "viewer", "level", "switches"),
+        [
+            ({}, NAV, 5, outcomes.Switches(approvals=True)),
+            ({}, NAV, 5, outcomes.Switches(ai=True)),
+            ({"outcome": None, "criteria": []}, NAV, 5, APPROVING),
+            ({}, DEE, 5, APPROVING),
+            ({}, NAV, 4, APPROVING),
+            ({"status": "done"}, NAV, 5, APPROVING),
+            (SUBMITTED, NAV, 5, APPROVING),
+        ],
+    )
+    def test_may_not_set_it(self, values, viewer, level, switches):
+        assert not outcomes.state(task(**values), viewer, level, True, switches=switches)["may"][
+            "set_routine"
+        ]
+
+    @pytest.mark.parametrize(
+        ("values", "level", "switches"),
+        [
+            (SUBMITTED, 5, APPROVING),
+            ({}, 4, APPROVING),
+            ({}, 5, outcomes.OFF),
+            ({"status": "done"}, 5, APPROVING),
+        ],
+    )
+    def test_the_requester_may_always_turn_it_off(self, values, level, switches):
+        out = outcomes.state(task(routine=True, **values), NAV, level, True, switches=switches)
+        assert out["may"]["set_routine"] is True
+
+    @pytest.mark.parametrize("values", [{}, {"workspace_id": "w1"}])
+    def test_nobody_else_turns_it_off(self, values):
+        viewer = DEE if not values else NAV
+        out = outcomes.state(task(routine=True, **values), viewer, 5, True, switches=APPROVING)
+        assert out["may"]["set_routine"] is False

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { TodayList } from "@/components/crm/today-list";
 import { ToReviewSectionCard } from "@/components/crm/to-review-section";
+import { GoalPlan } from "@/components/tasks/goal-plan";
 import { Inbox } from "@/components/tasks/inbox";
 import { TASK_CREATED_EVENT } from "@/components/tasks/quick-add";
 import { TaskFilters } from "@/components/tasks/task-filters";
@@ -55,12 +56,13 @@ import { cn } from "@/lib/utils";
  * FR-TASK-BRIEF-01 to -03). With phase 4, a fifth view, the Inbox (the
  * reader's own ideas, links and notes, FR-TASK-INBOX-02), and on the
  * reader's Monday the page opens with the weekly review panel
- * (FR-TASK-REVIEW-01).
+ * (FR-TASK-REVIEW-01). Spec 012 S4 (FR-AGT-AUTO-02): with `goals`, a sixth
+ * view, Plan a goal, where Claude proposes tasks for a typed goal.
  */
 
 const PAGE = 20;
 
-type View = "mine" | "waiting" | "assigned_by_me" | "brief" | "inbox";
+type View = "mine" | "waiting" | "assigned_by_me" | "brief" | "inbox" | "plan";
 
 /** Each view and the phase that shows it. */
 const VIEWS: { value: View; label: string; level: number }[] = [
@@ -69,6 +71,7 @@ const VIEWS: { value: View; label: string; level: number }[] = [
   { value: "assigned_by_me", label: "Assigned by me", level: 2 },
   { value: "brief", label: "Brief", level: 2 },
   { value: "inbox", label: "Inbox", level: 4 },
+  { value: "plan", label: "Plan a goal", level: 5 },
 ];
 
 function days(n: number): string {
@@ -273,12 +276,15 @@ export function MyTasks({
   projectsHref,
   level = 1,
   meId = null,
+  goals = false,
 }: {
   projectsHref?: string;
   /** The reader's effective tasks level (`me.tasks.level`). */
   level?: number;
   /** The reader's own id (`me.id`). */
   meId?: string | null;
+  /** Whether "Plan a goal" is offered (`me.tasks.goals`). */
+  goals?: boolean;
 }) {
   const [filters, setFilters] = useState<MyTasksFilters>({});
   const [data, setData] = useState<MyTasksData | null>(null);
@@ -300,7 +306,7 @@ export function MyTasks({
     setOpen(linked);
   }
   // The views are phase 2 (the Inbox phase 4); below that, `?view=` is ignored.
-  const views = VIEWS.filter((v) => level >= v.level);
+  const views = VIEWS.filter((v) => level >= v.level && (v.value !== "plan" || goals));
   const view: View = views.some((v) => v.value === asked) ? (asked as View) : "mine";
 
   function closePanel() {
@@ -408,6 +414,7 @@ export function MyTasks({
       {view === "assigned_by_me" && <AssignedByMe version={version} onOpen={(task) => setOpen(task.id)} />}
       {view === "brief" && <Brief version={version} onOpen={(task) => setOpen(task.id)} meId={meId} />}
       {view === "inbox" && <Inbox />}
+      {view === "plan" && <GoalPlan />}
       {view === "mine" && level >= 4 && <WeeklyReview onChanged={() => setReloads((n) => n + 1)} />}
       {view === "mine" && <TaskFilters value={filters} onChange={setFilters} />}
       {view === "mine" && level >= 2 && <TaskSettings onAdded={() => setReloads((n) => n + 1)} />}

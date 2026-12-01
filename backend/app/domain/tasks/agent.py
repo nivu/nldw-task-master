@@ -1,8 +1,9 @@
-"""The agent's rules — spec 012 FR-AGT-FOL-02, -04 to -06, -11; D5; plan
-§12.2.2.
+"""The agent's rules — spec 012 FR-AGT-FOL-02, -04 to -06, -11,
+FR-AGT-AUTO-01, -03; D5; plan §12.2.2, §14.6.
 
-Which followed task is due a check-in today, what a requester is told, and
-when the person a check-in was sent to may answer it. Everything is counted
+Which followed task is due a check-in today, what a requester is told (from
+S4 also the agent's approvals and, on their first working day of the week,
+the week), and when the person a check-in was sent to may answer it. Everything is counted
 in the person's own working days: a weekend, a holiday of their location
 and a day with any leave booked (half-day and pending included, work from
 home not) are not working days (D5).
@@ -212,10 +213,22 @@ class Decisions:
     blocked: tuple[tuple[dict[str, Any], dict[str, Any]], ...] = ()
     more_time: tuple[tuple[dict[str, Any], dict[str, Any]], ...] = ()
     unanswered: tuple[tuple[dict[str, Any], dict[str, Any]], ...] = ()
+    #: S4 (FR-AGT-AUTO-01): (task, verdict) pairs the agent approved.
+    approved: tuple[tuple[dict[str, Any], dict[str, Any]], ...] = ()
+    #: S4 (FR-AGT-AUTO-03): {"approved", "waiting", "blocked"} task lists;
+    #: None when all three are empty.
+    week: dict[str, list[dict[str, Any]]] | None = None
 
     def empty(self) -> bool:
         """FR-AGT-FOL-06: nothing is sent when every part is empty."""
-        return not (self.waiting or self.blocked or self.more_time or self.unanswered)
+        return not (
+            self.waiting
+            or self.blocked
+            or self.more_time
+            or self.unanswered
+            or self.approved
+            or self.week is not None
+        )
 
 
 def decisions(
@@ -301,3 +314,15 @@ def why(rule: str, task: dict[str, Any], today: date) -> str:
             return "Due tomorrow"
         return f"Due on {due:%a} {_short(due)}"
     return RULE_LABEL[rule]
+
+
+def first_working_day(cal: Calendar, today: date) -> date | None:
+    """FR-AGT-AUTO-03 — the first working day of `today`'s week (Monday to
+    Sunday), or None when the week has none."""
+    monday, sunday = rules.week_of(today)
+    day = monday
+    while day <= sunday:
+        if cal.working(day):
+            return day
+        day += timedelta(days=1)
+    return None

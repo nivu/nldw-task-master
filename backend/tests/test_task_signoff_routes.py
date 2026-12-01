@@ -102,6 +102,7 @@ class TestSettingAnOutcome:
             # 012 S2 (contracts §7.1): off until `tasks_agent_followups` is on.
             "follow": True,
             "following": False,
+            "routine": False,
             "may": {
                 "set_outcome": True,
                 "submit": False,
@@ -109,6 +110,7 @@ class TestSettingAnOutcome:
                 "send_back": False,
                 "set_follow": False,
                 "draft": False,
+                "set_routine": False,
             },
         }
 
@@ -123,6 +125,7 @@ class TestSettingAnOutcome:
             "send_back": False,
             "set_follow": False,
             "draft": False,
+            "set_routine": False,
         }
         assert seen["sign_off_notes"] == []
 

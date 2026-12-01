@@ -126,7 +126,7 @@ class TestMe:
             "account_type": "crm_only",
             "crm": {"workspaces": []},
             # Spec 008 FR-TASK-ROLL-01: everyone's tasks level, 0 by default.
-            "tasks": {"level": 0},
+            "tasks": {"level": 0, "goals": False},
             "preferences": {"timezone": "Australia/Sydney", "number_format": "full"},
         }
 

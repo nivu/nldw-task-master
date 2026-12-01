@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from app.api import admin as admin_api
 from app.api import deps
 from app.api.deps import CurrentUser, current_user
-from app.domain.tasks import rollout
+from app.domain.tasks import outcomes, rollout
 from app.main import app
 from app.mcp import server
 from app.services import settings_store
@@ -237,20 +237,33 @@ class TestMe:
 
     @pytest.mark.parametrize("uid", ["u-staff", "u-crm"])
     def test_off_by_default(self, me, uid):
-        assert _me(uid)["tasks"] == {"level": 0}
+        assert _me(uid)["tasks"] == {"level": 0, "goals": False}
 
     @pytest.mark.parametrize("uid", ["u-staff", "u-crm"])
     def test_the_global_default(self, me, uid):
         _, fake = me
         fake.tasks.default = 2
-        assert _me(uid)["tasks"] == {"level": 2}
+        assert _me(uid)["tasks"] == {"level": 2, "goals": False}
 
     @pytest.mark.parametrize("uid", ["u-staff", "u-crm"])
     def test_their_own_level_wins(self, me, uid):
         rows, fake = me
         fake.tasks.default = 4
         rows[uid]["tasks_level"] = 1
-        assert _me(uid)["tasks"] == {"level": 1}
+        assert _me(uid)["tasks"] == {"level": 1, "goals": False}
+
+    @pytest.mark.parametrize("uid", ["u-staff", "u-crm"])
+    def test_goals_at_level_5_with_both_switches_on(self, me, uid):
+        # 012 FR-AGT-AUTO-02, contracts §9.4 (`outcomes.may_plan`).
+        rows, fake = me
+        rows[uid]["tasks_level"] = 5
+        assert _me(uid)["tasks"] == {"level": 5, "goals": False}
+        fake.tasks.agent_switches = outcomes.Switches(ai=True)
+        assert _me(uid)["tasks"] == {"level": 5, "goals": False}
+        fake.tasks.agent_switches = outcomes.Switches(ai=True, approvals=True)
+        assert _me(uid)["tasks"] == {"level": 5, "goals": True}
+        rows[uid]["tasks_level"] = 4
+        assert _me(uid)["tasks"] == {"level": 4, "goals": False}
 
     def test_both_shapes_carry_it(self, me):
         staff, seller = _me("u-staff"), _me("u-crm")

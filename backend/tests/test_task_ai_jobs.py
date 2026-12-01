@@ -462,3 +462,133 @@ class TestSweep:
             "expired_verdicts": 1,
             "deleted_drafts": 1,
         }
+
+
+GOAL = "Launch the Academy's January cohort"
+PROPOSALS = {
+    "tasks": [
+        {
+            "title": "Book the hall",
+            "outcome": "The hall is booked for 12 January",
+            "criteria": ["Booking confirmed by email"],
+            "assignee": 1,
+        },
+        {"title": "Invite the cohort", "outcome": "Invitations sent", "criteria": []},
+    ]
+}
+
+
+class TestGoal:
+    """FR-AGT-AUTO-02 — one queued goal: proposals naming people by number."""
+
+    @pytest.fixture(autouse=True)
+    def _on(self, ai_world):
+        ai_world.store.agent_switches = outcomes.Switches(ai=True, approvals=True)
+
+    def _goal_id(self, ai_world: AiWorld) -> str:
+        r = ai_world.w.call("creator", "POST", "/goals", json={"goal": GOAL})
+        assert r.status_code == 202, r.text
+        return r.json()["goal_id"]
+
+    def test_queued_by_id_on_the_crm_ai_queue(self, ai_world):
+        goal_id = self._goal_id(ai_world)
+        [sent] = ai_world.celery.named("crm_ai.task_goal")
+        assert (sent["args"], sent["kwargs"]) == ([goal_id], {})
+
+    def test_proposals_are_ready_with_the_person_their_number_names(self, ai_world):
+        goal_id = self._goal_id(ai_world)
+        fake = ai_world.claude(PROPOSALS)
+        assert task_ai.task_goal(goal_id) == {"goal_id": goal_id, "status": "ready"}
+        row = ai_world.row("task_goals", goal_id)
+        [call] = fake.calls
+        names = call["user"].split('<data source="People">\n')[1].split("\n</data>")[0]
+        first = names.splitlines()[0].split(". ", 1)[1]
+        [first_id] = [p for p, v in ai_world.w.fake.profiles.items() if v["display_name"] == first]
+        assert row["candidates"] == [
+            {
+                "index": 0,
+                "title": "Book the hall",
+                "outcome": "The hall is booked for 12 January",
+                "criteria": ["Booking confirmed by email"],
+                "assignee_id": first_id,
+                "handled": False,
+            },
+            {
+                "index": 1,
+                "title": "Invite the cohort",
+                "outcome": "Invitations sent",
+                "criteria": [],
+                "assignee_id": None,
+                "handled": False,
+            },
+        ]
+        assert row["finished_at"] == NOW.isoformat()
+
+    def test_it_sends_the_goal_and_names_only(self, ai_world):
+        goal_id = self._goal_id(ai_world)
+        fake = ai_world.claude(PROPOSALS)
+        ai_jobs.goal(goal_id)
+        [call] = fake.calls
+        assert call["job"] == "task_goal"
+        assert call["system"].endswith(ai_rules.GOAL_INSTRUCTION)
+        assert call["user"].startswith(f'<data source="Goal">\n{GOAL}\n</data>')
+        assert "1. " in call["user"] and "@" not in call["user"]
+        assert ID["assignee"] not in call["user"]
+        [usage] = ai_world.store.rows["task_ai_usage"].values()
+        assert (usage["job"], usage["outcome"]) == ("task_goal", "ok")
+
+    @pytest.mark.parametrize(
+        ("change", "sentence"),
+        [
+            ("inactive", None),
+            ("below_5", outcomes.NOT_ON),
+            ("off", outcomes.PLAN_OFF),
+        ],
+    )
+    def test_skipped_without_a_call(self, ai_world, change, sentence):
+        goal_id = self._goal_id(ai_world)
+        if change == "inactive":
+            ai_world.w.fake.profiles[ID["creator"]]["is_active"] = False
+        elif change == "below_5":
+            ai_world.w.fake.profiles[ID["creator"]]["tasks_level"] = 4
+        else:
+            ai_world.store.agent_switches = outcomes.Switches(ai=True)
+        fake = ai_world.claude()
+        ai_jobs.goal(goal_id)
+        row = ai_world.row("task_goals", goal_id)
+        assert (row["status"], row["error_public"]) == ("skipped", sentence)
+        assert fake.calls == []
+
+    @pytest.mark.parametrize(
+        ("entry", "sentence"), [(FAIL, ai_rules.FAILED), (INVALID, ai_rules.FAILED)]
+    )
+    def test_a_failure(self, ai_world, entry, sentence):
+        goal_id = self._goal_id(ai_world)
+        ai_world.claude(default=entry)
+        ai_jobs.goal(goal_id)
+        row = ai_world.row("task_goals", goal_id)
+        assert (row["status"], row["error_public"], row["candidates"]) == ("failed", sentence, None)
+
+    def test_a_finished_goal_is_not_run_again(self, ai_world):
+        goal_id = self._goal_id(ai_world)
+        ai_world.claude(PROPOSALS)
+        ai_jobs.goal(goal_id)
+        fake = ai_world.claude()
+        assert ai_jobs.goal(goal_id) == {"goal_id": goal_id, "status": "ready"}
+        assert fake.calls == []
+
+    def test_the_sweep_fails_a_late_goal_and_deletes_old_ones(self, ai_world):
+        goal_id = self._goal_id(ai_world)
+        ai_jobs.sweep(NOW + timedelta(minutes=31))
+        row = ai_world.row("task_goals", goal_id)
+        assert (row["status"], row["error_public"]) == ("failed", ai_rules.LATE)
+        ai_jobs.sweep(NOW + timedelta(hours=24, minutes=1))
+        assert goal_id not in ai_world.store.rows["task_goals"]
+
+    def test_nothing_in_the_logs_but_ids(self, ai_world, caplog):
+        goal_id = self._goal_id(ai_world)
+        ai_world.claude(PROPOSALS)
+        with caplog.at_level("INFO"):
+            ai_jobs.goal(goal_id)
+        assert goal_id in caplog.text
+        assert "Launch" not in caplog.text and "Book the hall" not in caplog.text

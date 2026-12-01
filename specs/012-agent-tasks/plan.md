@@ -1353,7 +1353,8 @@ def may_plan(level: int, switches: Switches) -> bool
 def plan_refusal(level: int, switches: Switches) -> Refusal | None
     # level < LEVEL → (403, NOT_ON); not (ai and approvals) → (403, PLAN_OFF)
 # state(): "routine": bool(task.get("routine")); may["set_routine"]:
-#   switches.approvals and switches.ai and bool(task.get("outcome")) and set_outcome
+#   (routine and mine and no workspace: turning it off, FR-AGT-AUTO-05) or
+#   (switches.approvals and switches.ai and bool(task.get("outcome")) and set_outcome)
 ```
 
 `ai_rules.py`:
@@ -1423,7 +1424,9 @@ def approve(verdict_id: str) -> dict
 3. `actor = TaskActor(user=CurrentUser(profile), kind="agent", channel=None)`;
    `service.approve_as_agent(actor, task.id, expect_updated_at=v.task_updated_at)`.
    A `CRM09` conflict (the task changed) is logged
-   `task_agent_approve_skipped` reason `changed`.
+   `task_agent_approve_skipped` reason `changed`; as built, a reading, task
+   or requester that is gone (a deleted task included) is reason `changed`
+   too, and any other refusal of the write is reason `refused` (S4-R7).
 4. `store.mark_verdict_approved(verdict_id, now)`; log `task_agent_approved`.
 
 `task_apply` in 080 lets the agent write exactly what this needs
@@ -1462,7 +1465,9 @@ comment, a plain insert, another person's task) is "No such task."
   (step 2): `untold = store.untold_agent_approvals()` (verdicts with
   `approved_at` set and `told_send_id` null, with their task's `id`,
   `title`, `created_by`, `assignee_id` embedded) and `recent =
-  store.approved_since(now - 9 days)`. The creators in both join **People**
+  store.approved_since(now - 14 days)` (the week can go out as late as
+  Friday, so 14 days reaches last Monday in any zone; `_week` narrows it).
+  The creators in both join **People**
   (step 5), so a requester is told of an approval, and gets their week, even
   when none of their tasks is followed any more: an approved task is Done,
   so `followed_tasks` no longer returns it. Their profiles are read with the

@@ -1,9 +1,10 @@
-"""The agent's daily message — spec 012 FR-AGT-FOL-03, -06, -08; contracts
-§7.5; plan §12.2.3.
+"""The agent's daily message — spec 012 FR-AGT-FOL-03, -06, -08,
+FR-AGT-AUTO-01, -03; contracts §7.5, §9.8; plan §12.2.3, §14.6.
 
 One message per person per day: the tasks they are asked to check in on,
 each with three buttons on Slack and a link by email, then their decisions
-as a requester. It opens by saying it is from the task agent and ends by
+as a requester, the tasks the agent approved for them and, on their first
+working day of the week, last week by title. It opens by saying it is from the task agent and ends by
 saying how to stop it; its subject never carries a title (FR-AGT-FOL-08).
 
 Pure: the job passes the tasks, the check-ins it claimed, the people's
@@ -32,7 +33,15 @@ HEADINGS: Final = {
     "blocked": "Reported blocked",
     "more_time": "Asked for more time",
     "unanswered": "No answer to two check-ins",
+    "approved": "Approved by the agent",
+    "week": "Last week",
 }
+#: FR-AGT-AUTO-03 — the week's three lists, in order.
+WEEK_PARTS: Final = (
+    ("approved", "Approved"),
+    ("waiting", "Waiting for you"),
+    ("blocked", "Reported blocked"),
+)
 OUTCOME_CUT: Final = 300
 #: Slack's limit on a section's text.
 _SECTION_MAX: Final = 3000
@@ -79,6 +88,9 @@ def _detail(part: str, item: Any, names: dict[str, str]) -> tuple[str, str]:
     if part == "waiting":
         name = names.get(item.get("assignee_id"), "Someone")
         return f"{name}, submitted {_short(item['submitted_at'])}", ""
+    if part == "approved":
+        task, _ = item
+        return names.get(task.get("assignee_id"), "Someone"), ""
     _, followup = item
     name = names.get(followup.get("person_id"), "Someone")
     if part == "blocked":
@@ -103,6 +115,15 @@ def _sections(lines: list[str]) -> list[dict[str, Any]]:
     if text:
         out.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
     return out
+
+
+def shown_approved(decisions: Decisions) -> tuple:
+    """FR-AGT-AUTO-01 — the approvals `compose` lists: those that fit in
+    `MAX_DECISIONS` after the decision parts before them. Only these are
+    told; the rest wait for a later message."""
+    before = ("waiting", "blocked", "more_time", "unanswered")
+    room = MAX_DECISIONS - sum(len(getattr(decisions, part)) for part in before)
+    return decisions.approved[: max(room, 0)]
 
 
 def compose(
@@ -163,7 +184,7 @@ def compose(
             blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": MORE}})
 
     room = MAX_DECISIONS
-    for part in ("waiting", "blocked", "more_time", "unanswered"):
+    for part in ("waiting", "blocked", "more_time", "unanswered", "approved"):
         items = list(getattr(decisions, part))
         if not items:
             continue
@@ -181,6 +202,31 @@ def compose(
                 + (f": {escape(_cut(note))}" if note else "")
             )
         if items:
+            text.append(MORE)
+            lines.append(MORE)
+        blocks += _sections(lines)
+
+    if decisions.week is not None:
+        # FR-AGT-AUTO-03: titles only; nobody is named or counted.
+        text += ["", HEADINGS["week"]]
+        lines = [f"*{HEADINGS['week']}*"]
+        cut = False
+        for key, label in WEEK_PARTS:
+            items = list(decisions.week.get(key) or [])
+            if not items:
+                continue
+            shown, rest = items[:room], items[room:]
+            room -= len(shown)
+            cut = cut or bool(rest)
+            if not shown:
+                continue
+            text.append(label)
+            lines.append(f"_{label}_")
+            for task in shown:
+                url = task_url(base_url, path, task["id"])
+                text += [f"- {task['title']}", f"  {url}"]
+                lines.append(f"• <{url}|{escape(task['title'])}>")
+        if cut:
             text.append(MORE)
             lines.append(MORE)
         blocks += _sections(lines)

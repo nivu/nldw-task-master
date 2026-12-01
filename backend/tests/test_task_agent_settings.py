@@ -8,7 +8,8 @@ takes `true` or `false` only and audits the change.
 
 S3 adds `tasks_ai`, read and validated the same way, and the budget
 `tasks_ai_budget_usd`, an amount of US dollars from 0 to 10000 stored as text
-with two decimals (FR-AGT-AI-04).
+with two decimals (FR-AGT-AI-04). S4 adds `tasks_agent_approvals`, read and
+validated the same way (FR-AGT-ROLL-03).
 
 Acceptance criteria (spec §13, S2):
 - "With `tasks_agent_followups` off (the default) ... no task shows 'Agent
@@ -60,6 +61,14 @@ class TestSwitches:
         stored["tasks_ai"] = True
         assert store.switches() == outcomes.Switches(ai=True)
         stored["tasks_ai"] = "true"
+        settings_store.invalidate()
+        assert store.switches() == outcomes.OFF
+
+    def test_tasks_agent_approvals_is_read_the_same_way(self, stored):
+        # 012 S4 (plan §14.3): `tasks_agent_approvals`, off unless JSON true.
+        stored["tasks_agent_approvals"] = True
+        assert store.switches() == outcomes.Switches(approvals=True)
+        stored["tasks_agent_approvals"] = "true"
         settings_store.invalidate()
         assert store.switches() == outcomes.OFF
 
@@ -120,8 +129,8 @@ class TestTheRoute:
         assert entry["after"] == {"key": KEY, "value": True}
 
     def test_every_switch_key_is_validated(self):
-        # 012 S3 adds `tasks_ai` (plan §13.9).
-        assert outcomes.SWITCH_KEYS == (KEY, "tasks_ai")
+        # 012 S3 adds `tasks_ai` (plan §13.9); S4 `tasks_agent_approvals`.
+        assert outcomes.SWITCH_KEYS == (KEY, "tasks_ai", "tasks_agent_approvals")
 
 
 class TestTheBudget:
@@ -177,3 +186,39 @@ class TestTheAiSwitch:
     def test_anything_else_is_refused(self, switch, value):
         r = TestClient(app).put("/api/v1/admin/settings/tasks_ai", json={"value": value})
         assert (r.status_code, r.json()["detail"]) == (422, "tasks_ai must be true or false.")
+
+
+class TestTheApprovalsSwitch:
+    """FR-AGT-ROLL-03 — `tasks_agent_approvals` takes true or false only."""
+
+    APPROVALS = "tasks_agent_approvals"
+
+    @pytest.fixture
+    def switch(self, people):
+        people.settings[self.APPROVALS] = False
+        return people
+
+    def _put(self, value):
+        return TestClient(app).put(
+            f"/api/v1/admin/settings/{self.APPROVALS}", json={"value": value}
+        )
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_true_and_false_are_saved(self, switch, value):
+        r = self._put(value)
+        assert r.status_code == 200, r.text
+        assert switch.settings[self.APPROVALS] is value
+
+    @pytest.mark.parametrize("value", ["true", 1, None])
+    def test_anything_else_is_refused(self, switch, value):
+        r = self._put(value)
+        assert (r.status_code, r.json()["detail"]) == (
+            422,
+            "tasks_agent_approvals must be true or false.",
+        )
+        assert switch.settings[self.APPROVALS] is False
+
+    def test_the_change_is_audited(self, switch):
+        self._put(True)
+        [entry] = [a for a in switch.audit if a.get("action") == "setting.updated"]
+        assert entry["after"] == {"key": self.APPROVALS, "value": True}

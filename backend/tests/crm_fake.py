@@ -360,6 +360,8 @@ DEFAULTS = {
         "submitted_at": None,
         # 012 (078).
         "follow": True,
+        # 012 (080).
+        "routine": False,
         **_FLAGS,
         **_TRASH,
     },
@@ -4395,6 +4397,9 @@ class FakeCrmStore:
                 broken("tasks_submitted")
             if outcome is not None and row.get("workspace_id") is not None:
                 broken("tasks_outcome_no_workspace")
+            # 080.
+            if row.get("routine") and outcome is None:
+                broken("tasks_routine_needs_outcome")
         if table == "crm_campaigns":
             budget = row.get("budget")
             for column in ("budget_currency", "budget_in_inr", "budget_fx_rate"):

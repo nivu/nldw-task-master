@@ -189,6 +189,8 @@ COPIED: Final = (
     "criteria",
     # 012 FR-AGT-FOL-10: "Agent follows up".
     "follow",
+    # 012 FR-AGT-AUTO-05: "Routine".
+    "routine",
 )
 
 

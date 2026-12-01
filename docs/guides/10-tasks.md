@@ -217,6 +217,37 @@ is sent.
 reminders about that task. Only the person who asked for the task can change
 it. The person doing it sees "The task agent may check in on this task."
 
+## When the task agent approves for you
+
+When the task agent's approvals are switched on, it can also sign off some
+tasks for you, and it helps you plan.
+
+- **Routine tasks.** On a task you gave someone, with an outcome, the
+  Outcome block has a **Routine** box: "the task agent approves it when
+  Claude reads every check as met". Tick it, and when the task is submitted
+  and Claude reads every check as **Met**, the task agent marks it done for
+  you. Anything **Not met** or **Cannot tell** waits for you, as before.
+  Claude reads only the note the person doing the task wrote, so tick it only
+  for work where their own account is enough. Only you can change it, and
+  removing the outcome turns it off. A repeating task's next one stays
+  routine.
+- **You are told.** The person doing it gets "The task agent approved your
+  task". You see it in your next daily message, under **Approved by the
+  agent**. In the task's history the approval shows as **Task agent**. If
+  you disagree, **Undo** opens the task again.
+- **Last week.** On your first working day of the week, your daily message
+  also lists, by title, what was approved last week, what is waiting for
+  your sign-off, and what was reported blocked last week. Tasks you keep for
+  yourself are never listed. If all three are empty, it says nothing.
+- **Plan a goal.** My Tasks has a **Plan a goal** view. Type what you want
+  to be true (up to 1,000 characters) and press **Propose tasks**. Claude
+  proposes up to eight tasks, each with an outcome, up to five checks and a
+  suggested person from those you can give tasks to; only their names are
+  sent to Claude. **Confirm** one to create it, **Edit** it first (title,
+  outcome, checks, person, due date), or **Drop** it. Nothing is created
+  until you confirm, and the goal is cleared once every proposal is
+  handled. One goal at a time: while one is being read, wait a minute.
+
 ## Waiting on, Assigned by me and the brief
 
 My Tasks has four views across the top, and a fifth, **Inbox**, with the

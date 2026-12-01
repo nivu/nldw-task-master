@@ -1,5 +1,6 @@
 """The task agent's hourly run — spec 012 S2: FR-AGT-FOL-01 to -08, NFR-AGT-02,
--07, -08; D5, D12; plan §12.4.2; `services/tasks/agent.tick`.
+-07, -08; D5, D12; plan §12.4.2; `services/tasks/agent.tick`. S4:
+FR-AGT-AUTO-01, -03; plan §14.6 (TestApprovedToldOnce, TestWeek).
 
 The world is `TaskWorld` with the switch on (`agent_switches`, never
 `app_settings`). Chitra (level 5) asks; Arun (level 1, Asia/Kolkata) does;
@@ -622,3 +623,196 @@ class TestTheJob:
         followed(world)
         assert task_jobs.agent_tick.run() == {"sent": 1, "undelivered": 0, "out_of_time": False}
         assert agent.MAX_CHECKINS == 10
+
+
+# ---------------------------------------------------------------------------
+# S4 — the agent's approvals and the week (FR-AGT-AUTO-01, -03; plan §14.6)
+# ---------------------------------------------------------------------------
+
+APPROVING = outcomes.Switches(followups=True, ai=True, approvals=True)
+
+
+def done_task(world: TaskWorld, title: str, completed: datetime, **values) -> dict:
+    """A task of Chitra's for Arun with an outcome, marked Done at `completed`."""
+    return world.fake.tasks.add_task(
+        **{
+            "title": title,
+            "created_by": ID["creator"],
+            "assignee_id": ID["assignee"],
+            "outcome": OUTCOME,
+            "criteria": CRITERIA,
+            "status": "done",
+            "completed_at": completed.isoformat(),
+            "updated_at": completed.isoformat(),
+            **values,
+        }
+    )
+
+
+def approved_by_agent(world: TaskWorld, task: dict) -> dict:
+    """A reading the agent approved `task` on, not yet reported."""
+    reading = world.fake.tasks.claim_verdict(
+        task["id"], at(19, 10).isoformat(), None, at(19, 10).isoformat()
+    )
+    row = world.fake.rows["task_verdicts"][reading["id"]]
+    row.update(
+        status="done",
+        results=[{"index": 0, "result": "met", "reason": "Yes."}],
+        model="m",
+        generated_at=at(19, 11).isoformat(),
+        approved_at=at(19, 11).isoformat(),
+    )
+    return row
+
+
+def body_to(world: TaskWorld, key: str) -> str:
+    [(message, _)] = [s for s in world.sent if s[0].recipient_email == email(key)]
+    return message.body
+
+
+class TestApprovedToldOnce:
+    @pytest.fixture(autouse=True)
+    def _on(self, world):
+        world.fake.tasks.agent_switches = APPROVING
+
+    def test_the_requester_is_told_once(self, world):
+        task = done_task(world, "Reconcile the bank feed", at(19, 11))
+        reading = approved_by_agent(world, task)
+        run(world)
+        body = body_to(world, "creator")
+        assert "Approved by the agent\n- Reconcile the bank feed — Arun Assignee" in body
+        assert reading["told_send_id"] is not None
+        world.sent.clear()
+        run(world, at(21))
+        assert world.sent == []
+
+    def test_a_requester_whose_only_followed_task_was_approved(self, world):
+        # The approved task is Done, so nothing of Chitra's is followed.
+        task = done_task(world, "Reconcile the bank feed", at(19, 11))
+        approved_by_agent(world, task)
+        assert world.fake.tasks.followed_tasks() == []
+        run(world)
+        assert to(world) == [email("creator")]
+
+    def test_with_the_approvals_off_nothing_is_said(self, world):
+        approved_by_agent(world, done_task(world, "Reconcile the bank feed", at(19, 11)))
+        world.fake.tasks.agent_switches = outcomes.Switches(followups=True, ai=True)
+        run(world)
+        assert world.sent == []
+
+    def test_a_task_moved_to_the_trash_is_not_reported(self, world):
+        task = done_task(world, "Reconcile the bank feed", at(19, 11))
+        approved_by_agent(world, task)
+        world.fake.rows["tasks"][task["id"]]["deleted_at"] = at(19, 12).isoformat()
+        run(world)
+        assert world.sent == []
+
+    def test_an_approval_left_out_by_the_cap_is_told_later(self, world):
+        for n in range(agent.MAX_DECISIONS):
+            waiting = followed(world, title=f"Waiting {n}")
+            _ok(world.call("assignee", "POST", f"/{waiting['id']}/submit", json=NOTE))
+        reading = approved_by_agent(world, done_task(world, "Reconcile the bank feed", at(19, 11)))
+        run(world)
+        assert "- Reconcile the bank feed" not in body_to(world, "creator")
+        assert reading["told_send_id"] is None
+
+    def test_a_released_day_reports_it_again(self, world):
+        reading = approved_by_agent(world, done_task(world, "Reconcile the bank feed", at(19, 11)))
+        world.answer = notify.Sent(None)
+        run(world)
+        assert reading["told_send_id"] is None
+        world.answer = notify.Sent("slack", "U-1")
+        world.sent.clear()
+        run(world, at(20, 13))
+        assert "Approved by the agent" in body_to(world, "creator")
+
+
+#: Monday 19 October 2026; last week is 12 to 18 October.
+MON = at(19)
+
+
+class TestWeek:
+    @pytest.fixture(autouse=True)
+    def _on(self, world):
+        world.fake.tasks.agent_switches = APPROVING
+
+    def _week(self, world: TaskWorld) -> str:
+        body = body_to(world, "creator")
+        return body.split("Last week\n")[1].split("\n\n")[0]
+
+    def test_on_the_first_working_day_titles_only(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        done_task(world, "Before last week", at(9))
+        waiting = followed(world, title="File the GST return")
+        _ok(world.call("assignee", "POST", f"/{waiting['id']}/submit", json=NOTE))
+        blocked = followed(world, title="Renew the domain")
+        world.fake.tasks.claim_agent_send(
+            ID["assignee"], "2026-10-15", [{"task_id": blocked["id"], "rule": "overdue"}], {}
+        )
+        [f] = [x for x in followups(world) if x["task_id"] == blocked["id"]]
+        world.fake.rows["task_agent_sends"][f["send_id"]]["sent_at"] = at(15).isoformat()
+        answer(world, f, "blocked", note="No registrar login", when=at(15, 13))
+        run(world, MON)
+        week = self._week(world)
+        assert [line for line in week.splitlines() if not line.startswith("  ")] == [
+            "Approved",
+            "- Reconcile the bank feed",
+            "Waiting for you",
+            "- File the GST return",
+            "Reported blocked",
+            "- Renew the domain",
+        ]
+
+    def test_not_on_another_day(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        run(world, TUE)
+        assert world.sent == []
+
+    def test_a_monday_holiday_moves_it_to_tuesday(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        world.away("creator", date(2026, 10, 19), holiday=True)
+        run(world, MON)
+        assert world.sent == []
+        run(world, TUE)
+        assert "- Reconcile the bank feed" in self._week(world)
+
+    def test_a_thursday_first_working_day_still_lists_last_monday(self, world):
+        done_task(world, "Reconcile the bank feed", at(12, 9))
+        for day in (19, 20, 21):
+            world.away("creator", date(2026, 10, day))
+        run(world, at(22, 16))
+        assert "- Reconcile the bank feed" in self._week(world)
+
+    def test_a_private_task_is_never_listed(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        done_task(world, "My own dentist", at(14), assignee_id=ID["creator"])
+        run(world, MON)
+        assert "My own dentist" not in body_to(world, "creator")
+
+    def test_a_requester_below_level_5_gets_none(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        world.fake.profiles[ID["creator"]]["tasks_level"] = 4
+        run(world, MON)
+        assert world.sent == []
+
+    def test_an_empty_week_adds_nothing(self, world):
+        followed(world)
+        run(world, MON)
+        assert to(world) == [email("assignee")]
+        assert "Last week" not in world.sent[0][0].body
+
+    def test_a_requester_with_only_the_week_gets_it(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        run(world, MON)
+        assert to(world) == [email("creator")]
+        assert self._week(world) == (
+            "Approved\n- Reconcile the bank feed\n"
+            f"  {settings.FRONTEND_URL.rstrip('/')}/tasks?task="
+            + next(t["id"] for t in world.tasks.values() if t["title"] == "Reconcile the bank feed")
+        )
+
+    def test_without_the_approvals_switch_there_is_no_week(self, world):
+        done_task(world, "Reconcile the bank feed", at(14))
+        world.fake.tasks.agent_switches = outcomes.Switches(followups=True, ai=True)
+        run(world, MON)
+        assert world.sent == []

@@ -483,7 +483,9 @@ invalid answer (retried once, then `failed`).
 
 `may.set_routine` = `tasks_agent_approvals` and `tasks_ai` on, the task has an
 outcome, and `change_refusal` is none for the reader (so: the requester, at
-level 5, Open or Waiting, not submitted).
+level 5, Open or Waiting, not submitted); or the task is routine, has no
+workspace and the reader is its requester, whatever the level, switches or
+state, so they can always turn it off (FR-AGT-AUTO-05).
 
 ### 9.2 `PATCH /tasks/{id}` — `routine`
 
@@ -505,7 +507,8 @@ A change that removes the outcome also writes `routine: false`.
 ### 9.3 `GET /tasks/{id}` — history `actor_kind`
 
 Each `history` entry gains `"actor_kind"`: the audit row's `actor_label`
-(`user`, `system`, `import`, `agent`, or null). The web shows "Task agent" for
+(`user`, `system`, `import`, `sync`, `agent`, or null; `sync` is already
+allowed by `audit_log_actor_label_check`). The web shows "Task agent" for
 `agent`.
 
 ### 9.4 `GET /me` — `tasks.goals`

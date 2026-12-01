@@ -147,7 +147,8 @@ class TestTheShape:
         assert fields["suggestion_id"].default is None
         hints = typing.get_type_hints(TaskActor)
         assert hints["user"] is CurrentUser
-        assert hints["kind"] == Literal["user", "system", "import"]
+        # 012 FR-AGT-CHG-06: the task agent's approval.
+        assert hints["kind"] == Literal["user", "system", "import", "agent"]
         # 012 FR-AGT-CHG-11: a check-in answered from Slack.
         assert hints["channel"] == Literal["web", "mcp", "slack"] | None
         assert hints["suggestion_id"] == UUID | None
@@ -325,8 +326,16 @@ class TestOnlyTheRule2Fields:
         )
         assert out["assignee"] == {"id": NAV["id"], "name": "Navaneeth"}
         assert out["may"] == {"edit": True, "status_only": False, "delete": True}
-        # 012 S2 (012 contracts §7.1); S3 adds `may.draft` (contracts §8.1).
-        assert set(out["sign_off"]) == {"needed", "submitted_at", "follow", "following", "may"}
+        # 012 S2 (012 contracts §7.1); S3 adds `may.draft` (contracts §8.1);
+        # S4 `routine` and `may.set_routine` (contracts §9.1).
+        assert set(out["sign_off"]) == {
+            "needed",
+            "submitted_at",
+            "follow",
+            "following",
+            "routine",
+            "may",
+        }
         assert set(out["sign_off"]["may"]) == {
             "set_outcome",
             "submit",
@@ -334,8 +343,10 @@ class TestOnlyTheRule2Fields:
             "send_back",
             "set_follow",
             "draft",
+            "set_routine",
         }
         assert (out["sign_off"]["follow"], out["sign_off"]["following"]) == (True, False)
+        assert out["sign_off"]["routine"] is False
 
 
 class TestWorkspace:
@@ -630,6 +641,15 @@ class TestTheWrite:
             "task.created",
         )
         assert row["workspace_id"] is None
+
+    def test_the_agent_creates_no_task(self, world):
+        # 012 FR-AGT-AUTO-04: 080 lets the actor kind `agent` write only an
+        # approval and a series' next occurrence, so it has no row of its own
+        # here; its audit row is `test_task_auto_approve.py::TestApproves`.
+        with pytest.raises(CrmRefused) as caught:
+            create_task(actor(NAV, kind="agent"), make())
+        assert (caught.value.status, caught.value.detail) == (404, "No such task.")
+        assert world.tasks == {} and world.fake.audit == []
 
     def test_suggestion_id_reaches_the_actor_when_set(self, world):
         suggestion = uuid.uuid4()

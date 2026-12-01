@@ -36,7 +36,9 @@ S3: a person who may set the outcome asks Claude for a draft
 a submission whose requester is at level 5 queues Claude's reading of the
 evidence note (FR-AGT-AI-01, -02); a sign-off note cannot be deleted
 (FR-AGT-REV-11). This module imports the budget gate only, never the Claude
-wrapper (S3-R5).
+wrapper (S3-R5). S4: the requester marks a task routine (FR-AGT-AUTO-05),
+and the agent approves one as its requester with the actor kind `agent`
+(`approve_as_agent`, FR-AGT-AUTO-01, -04).
 """
 
 from __future__ import annotations
@@ -105,12 +107,14 @@ COMMENT_AUTHOR = "Only its author can delete a comment."
 SUBMITTED = "task.submitted"
 APPROVED = "task.approved"
 SENT_BACK = "task.sent_back"
+#: 012 S4 — the agent's approval (FR-AGT-AUTO-04).
+AUTO_APPROVED = "task.auto_approved"
 
 
 @dataclass(frozen=True)
 class TaskActor:
     user: CurrentUser  # app.api.deps.CurrentUser (staff or crm_only)
-    kind: Literal["user", "system", "import"] = "user"
+    kind: Literal["user", "system", "import", "agent"] = "user"
     channel: Literal["web", "mcp", "slack"] | None = None
     suggestion_id: UUID | None = None  # set only by 009's Review Queue approval
 
@@ -223,8 +227,9 @@ def _notices(
     handed_back: bool = False,
 ) -> None:
     """FR-TASK-DEL-01, -05 — one job per message this write sends, when the
-    actor has phase 2 switched on; an import sends none (FR-TASK-IMP-06)."""
-    if actor.kind == "import":
+    actor has phase 2 switched on; an import sends none (FR-TASK-IMP-06), nor
+    does the agent, whose approval sends its own (012 FR-AGT-AUTO-01)."""
+    if actor.kind in ("import", "agent"):
         return
     notices.after_write(me.tasks_level, actor.user.id, before, after, handed_back=handed_back)
 
@@ -561,9 +566,11 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
         elif isinstance(value, date):
             value = value.isoformat()
         values["body" if name == "notes" else name] = value
-    # 012 FR-AGT-FOL-10: `follow: null` changes nothing.
-    if "follow" in values and values["follow"] is None:
-        del values["follow"]
+    # 012 FR-AGT-FOL-10, FR-AGT-AUTO-05: `follow: null` and `routine: null`
+    # change nothing.
+    for name in ("follow", "routine"):
+        if name in values and values[name] is None:
+            del values[name]
 
     if "tags" in values:
         try:
@@ -613,6 +620,22 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
         why = outcomes.follow_refusal(row, actor.user.id)
         if why:
             raise TaskRefused(*why)
+    if "routine" in values:
+        # 012 FR-AGT-AUTO-05: the requester only; turning it on needs level 5,
+        # the agent's approvals and an outcome as this change leaves it.
+        why = outcomes.routine_refusal(
+            row,
+            actor.user.id,
+            task.me.tasks_level,
+            store.switches(),
+            turning_on=values["routine"] is True,
+            outcome_after=values["outcome"] if "outcome" in values else row.get("outcome"),
+        )
+        if why:
+            raise TaskRefused(*why)
+    if "outcome" in values and values["outcome"] is None and row.get("routine"):
+        # Removing the outcome turns "Routine" off.
+        values["routine"] = False
     if "assignee_id" in values and row.get("submitted_at"):
         # 012 FR-AGT-REV-06.
         raise TaskRefused(422, outcomes.WAITING_SIGN_OFF)
@@ -716,6 +739,36 @@ def complete_task(actor: TaskActor, task_id: str) -> dict:
     _notices(actor, task.me, task.row, written)
     if approved:
         _tell(written, "approved", written["assignee_id"], actor.user.id)
+    return _after_write(actor, task, written, spawned=result[1]["row"] if following else None)
+
+
+def approve_as_agent(actor: TaskActor, task_id: str, *, expect_updated_at: str) -> dict:
+    """012 FR-AGT-AUTO-01, -04 — the agent's approval: `complete_task`'s
+    write, by the requester as the actor kind `agent`, only if the task is
+    as it was read (`expect_updated_at`), audited `task.auto_approved`; the
+    assignee is told it was the task agent. 080 lets this write change only
+    what an approval changes, and insert a recurring task's next occurrence
+    and its links."""
+    assert actor.kind == "agent"
+    task = _load(actor, task_id)
+    _may_change(task, {"status"})
+    values = rules.status_values("done", task.row["status"], _now())
+    values.update(delegation.accepting(task.row, actor.user.id, _now().isoformat()))
+    values.update(outcomes.withdrawn(task.row, values))
+    following = _next_occurrence(actor, task, {**task.row, **values})
+    if following:
+        values["recurrence_spawned"] = True
+    op: dict[str, Any] = {
+        "op": "update",
+        "table": "tasks",
+        "id": task_id,
+        "values": values,
+        "action": AUTO_APPROVED,
+        "expect_updated_at": expect_updated_at,
+    }
+    result = store._apply_closing(actor.as_rpc(), [op], following)
+    written = result[0]["row"]
+    _tell(written, "approved", written["assignee_id"], agent.AGENT)
     return _after_write(actor, task, written, spawned=result[1]["row"] if following else None)
 
 

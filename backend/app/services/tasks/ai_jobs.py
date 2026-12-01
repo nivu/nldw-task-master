@@ -1,15 +1,19 @@
-"""Claude on tasks, the jobs — spec 012 FR-AGT-AI-01, -02, -05, -06; plan §13.6.
+"""Claude on tasks, the jobs — spec 012 FR-AGT-AI-01, -02, -05, -06,
+FR-AGT-AUTO-01, -02; plan §13.6, §14.6, §14.7.
 
-Run on `worker-crm-ai` by `crm_ai.task_draft` and `crm_ai.task_verdict`
-(`app/tasks/task_ai.py`), from ids only, and on the default worker by
-`tasks.ai_sweep`. Each job works only on a row still `queued` and ends it
+Run on `worker-crm-ai` by `crm_ai.task_draft`, `crm_ai.task_verdict` and
+`crm_ai.task_goal` (`app/tasks/task_ai.py`), from ids only, and on the
+default worker by `tasks.ai_sweep`. Each job works only on a row still `queued` and ends it
 `done`, `skipped` or `failed`, with the sentence people see when there is
 one. Before calling Claude each re-reads what it is about to send: a draft
 only of a live task with no workspace that is not private, for someone still
 active who may still set its outcome at level 5; a reading only
 of the submission it was queued for, with its evidence note still there,
 of a task with an outcome whose requester is still active at level 5
-(FR-AGT-ROLL-02). Every log line carries ids and the status only.
+(FR-AGT-ROLL-02); a goal only for an author still active who may still
+plan, with the display names of the people they may hand tasks to. A
+reading of a routine task queues the agent's decision (`tasks.agent_approve`).
+Every log line carries ids and the status only.
 """
 
 from __future__ import annotations
@@ -20,8 +24,10 @@ from typing import Any, Final
 
 from celery.exceptions import SoftTimeLimitExceeded
 
+from app.api.deps import CurrentUser
 from app.domain.tasks import ai_rules, outcomes, rollout
-from app.schemas.tasks import TaskDraftOutput, TaskVerdictOutput
+from app.schemas.tasks import TaskDraftOutput, TaskGoalOutput, TaskVerdictOutput
+from app.services import supabase as db
 from app.services.tasks import ai, ai_budget, store
 
 logger = logging.getLogger("nldw-task-master")
@@ -154,21 +160,72 @@ def verdict(verdict_id: str) -> dict[str, Any]:
         return _end_verdict(verdict_id, "failed", error_public=exc.sentence)
     except SoftTimeLimitExceeded:
         return _end_verdict(verdict_id, "failed", error_public=ai_rules.LATE)
-    return _end_verdict(
+    out = _end_verdict(
         verdict_id,
         "done",
         results=ai_rules.verdict_results(answer.data, n),
         model=answer.model,
         generated_at=_now().isoformat(),
     )
+    if task.get("routine"):
+        # FR-AGT-AUTO-01: the agent decides on the default queue.
+        from app.tasks.task_jobs import agent_approve
+
+        agent_approve.apply_async(args=[verdict_id])
+    return out
+
+
+def _end_goal(goal_id: str, status: str, **values: Any) -> dict[str, Any]:
+    store.finish_goal(goal_id, {"status": status, "finished_at": _now().isoformat(), **values})
+    logger.info('{"event": "task_ai_goal_done", "goal_id": "%s", "status": "%s"}', goal_id, status)
+    return {"goal_id": goal_id, "status": status}
+
+
+def goal(goal_id: str) -> dict[str, Any]:
+    """FR-AGT-AUTO-02 — one queued goal: up to eight proposed tasks, each
+    suggesting a person by their number on the author's people list."""
+    from app.domain.tasks.service import TaskActor
+    from app.services.tasks import people
+
+    row = store.get_goal(goal_id)
+    if row is None or row["status"] != "queued":
+        return {"goal_id": goal_id, "status": row["status"] if row else None}
+    profile = db.get_profile(row["user_id"])
+    if profile is None or not profile.get("is_active"):
+        return _end_goal(goal_id, "skipped")
+    why = outcomes.plan_refusal(rollout.level_for(profile, store.default_level()), store.switches())
+    if why:
+        return _end_goal(goal_id, "skipped", error_public=why[1])
+    if _late(row):
+        return _end_goal(goal_id, "failed", error_public=ai_rules.LATE)
+    roster = people.people(TaskActor(user=CurrentUser(profile), kind="user"))[: ai_rules.ROSTER_MAX]
+    ids = [p["id"] for p in roster]
+    try:
+        answer = ai.call(
+            "task_goal",
+            TaskGoalOutput,
+            ai_rules.GOAL_INSTRUCTION,
+            ai_rules.goal_parts(row["goal"], [p["display_name"] for p in roster]),
+            check=lambda o: ai_rules.goal_candidates(o, ids),
+        )
+    except ai_budget.Skipped as exc:
+        return _end_goal(goal_id, "skipped", error_public=exc.sentence)
+    except ai.Failed as exc:
+        return _end_goal(goal_id, "failed", error_public=exc.sentence)
+    except SoftTimeLimitExceeded:
+        return _end_goal(goal_id, "failed", error_public=ai_rules.LATE)
+    return _end_goal(goal_id, "ready", candidates=ai_rules.goal_candidates(answer.data, ids))
 
 
 def sweep(now: datetime | None = None) -> dict[str, int]:
-    """FR-AGT-AI-06 — what is still queued after 30 minutes fails "Claude did
-    not answer in time."; drafts go 24 hours after they were asked for."""
+    """FR-AGT-AI-06, FR-AGT-AUTO-02 — what is still queued after 30 minutes
+    fails "Claude did not answer in time."; drafts and goals go 24 hours
+    after they were asked for."""
     now = now or _now()
     expired = store.expire_queued((now - timedelta(minutes=ai_rules.QUEUED_MINUTES)).isoformat())
-    deleted = store.delete_drafts_before((now - timedelta(hours=ai_rules.KEEP_HOURS)).isoformat())
+    before = (now - timedelta(hours=ai_rules.KEEP_HOURS)).isoformat()
+    deleted = store.delete_drafts_before(before)
+    store.delete_goals_before(before)
     out = {
         "expired_drafts": expired["drafts"],
         "expired_verdicts": expired["verdicts"],

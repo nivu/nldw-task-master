@@ -51,6 +51,9 @@ NOT_SUBMITTED: Final = "This task is not waiting for sign-off."
 FOLLOW_REQUESTER: Final = (
     "Only the person who asked for this task can change whether the agent follows it."
 )
+ROUTINE_SWITCH_OFF: Final = "The agent's approvals are not switched on."
+ROUTINE_NEEDS_OUTCOME: Final = "Give this task an outcome before marking it routine."
+PLAN_OFF: Final = "Planning with the agent is not switched on."
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,7 @@ class Switches:
 
 OFF: Final = Switches()
 #: The app_settings keys that take only true or false (FR-AGT-ROLL-03).
-SWITCH_KEYS: Final = ("tasks_agent_followups", "tasks_ai")
+SWITCH_KEYS: Final = ("tasks_agent_followups", "tasks_ai", "tasks_agent_approvals")
 
 
 def clean(outcome: Any, criteria: Any) -> tuple[str | None, list[str]]:
@@ -204,6 +207,53 @@ def follow_refusal(task: dict[str, Any], actor_id: str) -> Refusal | None:
     return None
 
 
+def routine_refusal(
+    task: dict[str, Any],
+    actor_id: str,
+    level: int,
+    switches: Switches,
+    *,
+    turning_on: bool,
+    outcome_after: str | None,
+) -> Refusal | None:
+    """FR-AGT-AUTO-05 — only the requester changes "Routine"; turning it off
+    is allowed at any level and any time, turning it on needs level 5, the
+    agent's approvals switched on and an outcome, on a task whose outcome
+    could change now."""
+    if task.get("workspace_id") is not None:
+        return 422, CRM_TASK
+    if task.get("created_by") != actor_id:
+        return 403, REQUESTER_SETS
+    if not turning_on:
+        return None
+    if level < LEVEL:
+        return 403, NOT_ON
+    if not switches.approvals:
+        return 403, ROUTINE_SWITCH_OFF
+    if not outcome_after:
+        return 422, ROUTINE_NEEDS_OUTCOME
+    if task.get("status") not in rules.OPEN:
+        return 422, CLOSED
+    if task.get("submitted_at"):
+        return 422, SEND_BACK_FIRST
+    return None
+
+
+def may_plan(level: int, switches: Switches) -> bool:
+    """FR-AGT-AUTO-02 — `/me` `tasks.goals`: level 5, Claude and the agent's
+    approvals on."""
+    return level >= LEVEL and switches.ai and switches.approvals
+
+
+def plan_refusal(level: int, switches: Switches) -> Refusal | None:
+    """FR-AGT-AUTO-02 — who may ask for proposals from a goal."""
+    if level < LEVEL:
+        return 403, NOT_ON
+    if not (switches.ai and switches.approvals):
+        return 403, PLAN_OFF
+    return None
+
+
 def follows(
     task: dict[str, Any], requester_active: bool, requester_level: int, switches: Switches
 ) -> bool:
@@ -226,9 +276,10 @@ def state(
     requester_level: int = 0,
     switches: Switches = OFF,
 ) -> dict[str, Any]:
-    """FR-AGT-REV-09, FR-AGT-FOL-10, FR-AGT-AI-01 — `TaskOut.sign_off`:
-    whether the task needs sign-off, since when it is submitted, whether the
-    agent follows it, and what this reader may do now."""
+    """FR-AGT-REV-09, FR-AGT-FOL-10, FR-AGT-AI-01, FR-AGT-AUTO-05 —
+    `TaskOut.sign_off`: whether the task needs sign-off, since when it is
+    submitted, whether the agent follows it, whether it is routine, and what
+    this reader may do now."""
     needed = needs_sign_off(task, requester_active)
     is_open = task.get("status") in rules.OPEN
     mine = task.get("created_by") == viewer_id
@@ -239,6 +290,7 @@ def state(
         "submitted_at": submitted,
         "follow": task.get("follow") is not False,
         "following": follows(task, requester_active, requester_level, switches),
+        "routine": bool(task.get("routine")),
         "may": {
             "set_outcome": set_outcome,
             "submit": needed and is_open and not submitted and task.get("assignee_id") == viewer_id,
@@ -248,5 +300,7 @@ def state(
             "draft": switches.ai
             and set_outcome
             and task.get("assignee_id") != task.get("created_by"),
+            "set_routine": (bool(task.get("routine")) and mine and task.get("workspace_id") is None)
+            or (switches.approvals and switches.ai and bool(task.get("outcome")) and set_outcome),
         },
     }

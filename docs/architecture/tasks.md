@@ -356,6 +356,105 @@ deleted." (FR-AGT-REV-11), so a reading always has its note.
 with two decimals (`"25.00"` after the migration). Off hides "Draft with
 Claude" and every reading; queued jobs then end `skipped`.
 
+## The agent decides (spec 012, S4)
+
+S4 lets the task agent approve one kind of task on its own, proposes tasks
+for a goal, and adds the week to the daily message. Migration
+`080_task_agent_approvals.sql` carries all of it; its header says how to
+reverse it (rerun 053's `task_apply` and 078's `task_agent_claim`, then
+drop what 080 added).
+
+**The `agent` actor and its limits.** `TaskActor.kind` gains `agent`, and
+`audit_log_actor_label_check` accepts it. The agent always acts for the
+task's requester: the audit row's actor id is the requester, its label
+`agent`, its action `task.auto_approved`, and `GET /tasks/{id}` gives each
+history entry an `actor_kind` so the web shows "Task agent". 080's
+`task_apply` (053's body, with only the widened gate and the agent block)
+refuses an `agent` write with "No such task." (`CRM04`) unless it is:
+
+- an update of a task with no workspace that the actor created, setting
+  `status` to `done` and touching only `status`, `completed_at`,
+  `submitted_at`, `accepted_at`, `waiting_on_id`, `waiting_on_text` and
+  `recurrence_spawned` (what `complete_task` writes);
+- for a recurring task, in the same call, the insert of the series' next
+  occurrence, and of that occurrence's links, each naming its task by a
+  `$ref:` to that insert.
+
+A comment, a plain insert, a soft delete, another person's task, a CRM task
+or any other column is refused. `_notices` skips the agent, as it skips the
+import. If `complete_task` ever writes another column, the agent's approval
+fails with `CRM04`, is logged, and the task waits for its requester.
+
+**Routine.** `tasks.routine` (off by default; `tasks_routine_needs_outcome`
+needs an outcome) is the requester's switch: `PATCH /tasks/{id}`
+`{routine}` or `task_update`. Turning it on needs level 5,
+`tasks_agent_approvals` on and an outcome, and is refused on a closed or
+submitted task (`outcomes.routine_refusal`); turning it off is always
+allowed, and removing the outcome turns it off. The next occurrence copies
+it (`recurrence.COPIED`). `TaskOut.sign_off` carries `routine` and
+`may.set_routine` (both switches on, an outcome, and the reader may change
+the outcome).
+
+**Approvals.** When `ai_jobs.verdict` finishes a reading of a routine task,
+it queues `tasks.agent_approve` (default queue) with the verdict id.
+`services/tasks/agent.approve` checks `ai_rules.auto_approval_refusal`, in
+order: `off` (`tasks_agent_approvals`, `tasks_ai` or
+`tasks_agent_followups` off; the last because the requester hears of it in
+the daily message), `not_routine`, `not_read` (not done, or already
+approved), `changed` (the task is no longer the submission that was read),
+`not_all_met` (a check missing or any result other than met) and
+`requester` (inactive or below level 5). It then writes through
+`service.approve_as_agent`, with `expect_updated_at` set to the reading's
+`task_updated_at`, so a task changed since it was read is not approved
+(reason `changed`; a task, reading or requester that is gone is `changed`
+too, any other refusal `refused`). On success it stamps
+`task_verdicts.approved_at`. The assignee gets S1's `approved` message,
+"The task agent approved your task". Logs are `task_agent_approve_skipped`
+(verdict id, reason) and `task_agent_approved` (verdict id, task id).
+
+The approval rests on the evidence note, which the assignee writes. The note
+is quoted to Claude as data, and the reading's instruction answers
+`cannot_tell` for every check when the note gives instructions, but a model
+that obeyed the note anyway would not be stopped by code: marking a task
+routine accepts the assignee's own account, read by Claude
+(`test_task_auto_approve.py::TestInjection` records this).
+
+**The daily message.** With `tasks_agent_approvals` on, the tick also reads
+the approvals not yet told (`task_verdicts.told_send_id` null) and the
+tasks approved in the last fourteen days; their requesters join the people
+messaged, even when none of their tasks is followed any more.
+`task_agent_claim` marks each told approval with that day's send, so it is
+reported once, under **Approved by the agent**. On a requester's first
+working day of the week (`agent.first_working_day`, so a Monday holiday
+moves it to Tuesday), a requester active at level 5 also gets **Last
+week**: tasks approved last week (never one they keep for themselves),
+tasks waiting for their sign-off, and followed tasks reported blocked last
+week. Titles only, no counts; nothing when all three are empty.
+
+**Goals.** `task_goals` holds a person's goal and Claude's proposals: at
+most one `queued` per person (`task_goals_one_queued`), RLS on with no
+policy and nothing granted to the browser. The four routes
+(`api/tasks/goals.py`) are `POST /tasks/goals` (level 5, `tasks_ai` and
+`tasks_agent_approvals` on, the budget gate; 202), `GET
+/tasks/goals/{goal_id}`, and `.../confirm` and `.../drop` with an
+`index`; another person's goal is 404. The job `crm_ai.task_goal` runs on
+`crm-ai` with the S3 wrapper, sending the goal and the display names of
+the people the requester may assign (at most 100, never emails); it stores
+at most eight proposals, each suggesting a person by their number on that
+list. Confirming validates the outcome first, marks the proposal
+(`task_goal_mark`), creates the task as the requester (undoing the mark if
+that is refused), then sets its outcome; a refused outcome leaves an
+ordinary task. `task_goal_finish` closes the goal, clearing its text and
+proposals, once every proposal is handled. `GET /me` carries
+`tasks.goals` (`outcomes.may_plan`), which shows "Plan a goal". The S3
+sweep also fails goals still queued after 30 minutes and deletes goals
+after 24 hours. Log: `task_ai_goal_done` (goal id, status).
+
+**The setting.** `tasks_agent_approvals` takes `true` or `false` only and
+starts `false`; it is read through `store.switches()`, which fails closed.
+Off stops approvals, goals and the week; tasks already approved stay Done,
+and Reopen undoes one.
+
 ## Phases 2 to 4
 
 Each later phase is a set of routes behind `TasksDep2`–`4` on the same

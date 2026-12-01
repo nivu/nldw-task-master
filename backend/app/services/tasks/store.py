@@ -49,7 +49,7 @@ _LINK_TABLES = ("task_links", "crm_task_links")
 #: Plan §12.3 — what the hourly job reads of a followed task.
 _FOLLOWED_COLUMNS = (
     "id, title, outcome, criteria, due_on, status, created_by, assignee_id, "
-    "updated_at, submitted_at, follow, workspace_id"
+    "updated_at, submitted_at, follow, routine, workspace_id"
 )
 #: A check-in with whether its message was sent (078 `task_followups.send_id`).
 _FOLLOWUP_COLUMNS = "*, send:task_agent_sends!task_followups_send_id_fkey(sent_at)"
@@ -632,6 +632,7 @@ def switches() -> outcomes.Switches:
         return outcomes.Switches(
             followups=settings_store.get("tasks_agent_followups", False) is True,
             ai=settings_store.get("tasks_ai", False) is True,
+            approvals=settings_store.get("tasks_agent_approvals", False) is True,
         )
     except Exception:
         return outcomes.OFF
@@ -938,10 +939,127 @@ def expire_queued(before: str) -> dict[str, int]:
         .data
         or []
     )
-    return {"drafts": len(drafts), "verdicts": len(verdicts)}
+    goals = (
+        db.supabase.table("task_goals")
+        .update({"status": "failed", "error_public": ai_rules.LATE, "finished_at": now})
+        .eq("status", "queued")
+        .lt("created_at", before)
+        .execute()
+        .data
+        or []
+    )
+    return {"drafts": len(drafts), "verdicts": len(verdicts), "goals": len(goals)}
 
 
 def delete_drafts_before(before: str) -> int:
     """Deletes every draft asked for before `before`; how many."""
     rows = db.supabase.table("task_drafts").delete().lt("created_at", before).execute().data or []
+    return len(rows)
+
+
+# ---------------------------------------------------------------------------
+# The agent decides — spec 012 FR-AGT-AUTO-01 to -03 (080)
+# ---------------------------------------------------------------------------
+
+
+def approved_since(since: str) -> list[dict[str, Any]]:
+    """FR-AGT-AUTO-03 — the live tasks with no workspace that carry an
+    outcome and were marked Done since `since`, never one kept for oneself;
+    every row, page by page."""
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = (
+            db.supabase.table("tasks")
+            .select("id, title, created_by, assignee_id, completed_at")
+            .is_("workspace_id", "null")
+            .is_("deleted_at", "null")
+            .not_.is_("outcome", "null")
+            .eq("status", "done")
+            .gte("completed_at", since)
+            .order("id")
+            .range(offset, offset + _PAGE - 1)
+            .execute()
+            .data
+            or []
+        )
+        rows += page
+        if len(page) < _PAGE:
+            break
+        offset += _PAGE
+    return [r for r in rows if r.get("created_by") != r.get("assignee_id")]
+
+
+def untold_agent_approvals() -> list[dict[str, Any]]:
+    """FR-AGT-AUTO-01 — the readings the agent approved on and no daily
+    message has reported yet, each with its task's `id`, `title`,
+    `created_by` and `assignee_id`; never one whose task is in the Trash."""
+    rows = (
+        db.supabase.table("task_verdicts")
+        .select(
+            "id, approved_at, "
+            "task:tasks!task_verdicts_task_id_fkey(id, title, created_by, assignee_id, deleted_at)"
+        )
+        .not_.is_("approved_at", "null")
+        .is_("told_send_id", "null")
+        .order("id")
+        .execute()
+        .data
+        or []
+    )
+    return [r for r in rows if r.get("task") and not r["task"].get("deleted_at")]
+
+
+def mark_verdict_approved(verdict_id: str, at: str) -> None:
+    """The agent approved the task on this reading."""
+    db.supabase.table("task_verdicts").update({"approved_at": at}).eq("id", verdict_id).is_(
+        "approved_at", "null"
+    ).execute()
+
+
+def create_goal(user_id: str, goal: str) -> dict[str, Any] | None:
+    """A new queued goal, or None while the person has one queued
+    (`task_goals_one_queued`)."""
+    try:
+        rows = (
+            db.supabase.table("task_goals")
+            .insert({"user_id": user_id, "goal": goal})
+            .execute()
+            .data
+        )
+    except APIError as exc:
+        if exc.code != "23505":
+            raise
+        return None
+    return rows[0]
+
+
+def get_goal(goal_id: str) -> dict[str, Any] | None:
+    """One goal; the caller checks its author."""
+    rows = db.supabase.table("task_goals").select("*").eq("id", goal_id).execute().data
+    return rows[0] if rows else None
+
+
+def finish_goal(goal_id: str, values: dict[str, Any]) -> None:
+    """Claude's answer (or its failure) on a goal still queued; one already
+    ended stays as it is."""
+    db.supabase.table("task_goals").update(values).eq("id", goal_id).eq(
+        "status", "queued"
+    ).execute()
+
+
+def mark_goal_candidate(goal_id: str, index: int, handled: bool) -> bool:
+    """Data-model §10.4 `task_goal_mark` — true when this call changed it."""
+    return bool(rpc("task_goal_mark", {"p_goal": goal_id, "p_index": index, "p_handled": handled}))
+
+
+def close_goal(goal_id: str) -> bool:
+    """Data-model §10.4 `task_goal_finish` — true when every proposal was
+    handled and the goal closed now."""
+    return bool(rpc("task_goal_finish", {"p_goal": goal_id}))
+
+
+def delete_goals_before(before: str) -> int:
+    """Deletes every goal typed before `before`; how many."""
+    rows = db.supabase.table("task_goals").delete().lt("created_at", before).execute().data or []
     return len(rows)

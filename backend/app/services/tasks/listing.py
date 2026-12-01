@@ -285,6 +285,8 @@ def history(
         {
             "at": row["at"],
             "actor_name": names.get(row.get("actor_id")),
+            # 012 FR-AGT-AUTO-04: `agent` is shown as "Task agent".
+            "actor_kind": row.get("actor_label"),
             "action": row["action"],
             "changes": _changes(row, parents, newcomer=newcomer),
         }

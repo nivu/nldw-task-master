@@ -1,5 +1,6 @@
 """Claude on tasks, the pure rules — spec 012 FR-AGT-AI-01, -02, -04 to -07,
-FR-AGT-ROLL-03; contracts §8.1 to §8.3; plan §13.2.
+FR-AGT-ROLL-03, FR-AGT-AUTO-01, -02; contracts §8.1 to §8.3, §9.5; plan
+§13.2, §14.3.
 
 The budget takes an amount of US dollars from 0 to 10000 and is stored as
 text with two decimals; a reading decides each criterion, or the outcome
@@ -7,7 +8,10 @@ when there are none; a draft reads the title and notes, a reading the
 outcome, the numbered checks and the evidence note, nothing else; an answer
 must give exactly one result per check; a draft is refused in contracts
 §8.3's order; a stored reading is shown with each check named and its result
-in words.
+in words. A goal's prompt holds the goal and numbered names only; its
+proposals name a person only by a number on the list. The agent approves on
+a reading only when every switch is on, the task is routine, unchanged since
+the reading and every check is met, and its requester is active at level 5.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ import pytest
 from tasks_fake import AI_JOBS
 
 from app.domain.tasks import ai_rules, outcomes
-from app.schemas.tasks import TaskVerdictOutput
+from app.schemas.tasks import TaskGoalOutput, TaskVerdictOutput
 
 NAV, DEE = "u-nav", "u-dee"
 ON = outcomes.Switches(ai=True)
@@ -256,3 +260,164 @@ class TestPresentVerdict:
             "results": [],
             "error": error,
         }
+
+
+class TestGoals:
+    """FR-AGT-AUTO-02 — the prompt and the proposals."""
+
+    def test_parts_are_the_goal_and_numbered_names(self):
+        assert ai_rules.goal_parts("Launch the cohort", ["Deepika", "Arun"]) == [
+            ("Goal", "Launch the cohort"),
+            ("People", "1. Deepika\n2. Arun"),
+        ]
+
+    def test_candidates_name_a_person_by_their_number(self):
+        output = TaskGoalOutput.model_validate(
+            {
+                "tasks": [
+                    {
+                        "title": " Book a hall ",
+                        "outcome": " Hall booked ",
+                        "criteria": ["a", "a"],
+                        "assignee": 2,
+                    },
+                    {"title": "Invite", "outcome": "Invited", "criteria": [], "assignee": 3},
+                    {"title": "Print", "outcome": "Printed", "criteria": []},
+                ]
+            }
+        )
+        assert ai_rules.goal_candidates(output, ["p1", "p2"]) == [
+            {
+                "index": 0,
+                "title": "Book a hall",
+                "outcome": "Hall booked",
+                "criteria": ["a"],
+                "assignee_id": "p2",
+                "handled": False,
+            },
+            {
+                "index": 1,
+                "title": "Invite",
+                "outcome": "Invited",
+                "criteria": [],
+                "assignee_id": None,
+                "handled": False,
+            },
+            {
+                "index": 2,
+                "title": "Print",
+                "outcome": "Printed",
+                "criteria": [],
+                "assignee_id": None,
+                "handled": False,
+            },
+        ]
+
+    @pytest.mark.parametrize(("title", "outcome"), [("  ", "Hall booked"), ("Book a hall", " ")])
+    def test_a_blank_title_or_outcome_is_an_invalid_answer(self, title, outcome):
+        output = TaskGoalOutput.model_validate(
+            {"tasks": [{"title": title, "outcome": outcome, "criteria": []}]}
+        )
+        with pytest.raises(ValueError):
+            ai_rules.goal_candidates(output, [])
+
+    def test_the_instruction_limits_and_the_busy_sentence(self):
+        assert "at most eight tasks" in ai_rules.GOAL_INSTRUCTION
+        assert "Use only people from the list." in ai_rules.GOAL_INSTRUCTION
+        assert ai_rules.GOAL_BUSY == "Your last goal is still being read; try again in a minute."
+
+
+ALL_ON = outcomes.Switches(followups=True, ai=True, approvals=True)
+AT = "2026-10-20T06:30:00+00:00"
+
+
+def routine_task(**values):
+    return task(
+        **{"routine": True, "status": "waiting", "submitted_at": AT, "updated_at": AT, **values}
+    )
+
+
+def reading(*results, **values):
+    return {
+        "status": "done",
+        "approved_at": None,
+        "submitted_at": AT,
+        "task_updated_at": AT,
+        "results": [{"index": i, "result": r, "reason": "Because."} for i, r in enumerate(results)],
+        **values,
+    }
+
+
+class TestAutoApproval:
+    """FR-AGT-AUTO-01 — each reason code, in order."""
+
+    def why(self, t=None, v=None, *, switches=ALL_ON, active=True, level=5):
+        return ai_rules.auto_approval_refusal(
+            t or routine_task(),
+            v or reading("met", "met"),
+            switches=switches,
+            requester_active=active,
+            requester_level=level,
+        )
+
+    def test_every_check_met_approves(self):
+        assert self.why() is None
+
+    def test_the_same_time_written_another_way_is_unchanged(self):
+        assert (
+            self.why(v=reading("met", "met", task_updated_at="2026-10-20T12:00:00+05:30")) is None
+        )
+
+    @pytest.mark.parametrize(
+        "switches",
+        [
+            outcomes.OFF,
+            outcomes.Switches(ai=True, approvals=True),
+            outcomes.Switches(followups=True, approvals=True),
+            outcomes.Switches(followups=True, ai=True),
+        ],
+    )
+    def test_off(self, switches):
+        assert self.why(switches=switches) == "off"
+
+    def test_not_routine(self):
+        assert self.why(routine_task(routine=False)) == "not_routine"
+
+    @pytest.mark.parametrize(
+        "values", [{"status": "failed"}, {"status": "skipped"}, {"approved_at": AT}]
+    )
+    def test_not_read(self, values):
+        assert self.why(v=reading("met", "met", **values)) == "not_read"
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"status": "done"},
+            {"status": "cancelled"},
+            {"submitted_at": "2026-10-21T06:30:00+00:00"},
+            {"submitted_at": None, "status": "open"},
+            {"updated_at": "2026-10-20T07:00:00+00:00"},
+        ],
+    )
+    def test_changed(self, values):
+        assert self.why(routine_task(**values)) == "changed"
+
+    @pytest.mark.parametrize(
+        "results",
+        [("met",), ("met", "not_met"), ("met", "cannot_tell"), ("met", "met", "met")],
+    )
+    def test_not_all_met(self, results):
+        assert self.why(v=reading(*results)) == "not_all_met"
+
+    def test_the_outcome_alone_is_one_check(self):
+        assert self.why(routine_task(criteria=[]), reading("met")) is None
+
+    @pytest.mark.parametrize(("active", "level"), [(False, 5), (True, 4)])
+    def test_requester(self, active, level):
+        assert self.why(active=active, level=level) == "requester"
+
+    def test_the_order(self):
+        assert self.why(routine_task(routine=False), switches=outcomes.OFF) == "off"
+        assert self.why(routine_task(routine=False), reading("not_met")) == "not_routine"
+        assert self.why(routine_task(status="done"), reading("not_met"), active=False) == "changed"
+        assert self.why(v=reading("not_met", "met"), active=False) == "not_all_met"

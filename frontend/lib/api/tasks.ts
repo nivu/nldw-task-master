@@ -25,6 +25,8 @@ import type {
   TaskComment,
   TaskDetail,
   TaskDraft,
+  TaskGoal,
+  TaskGoalDraftIn,
   TaskIn,
   TaskLinkable,
   TaskLinkIn,
@@ -131,6 +133,23 @@ export const draftOutcome = (id: string) =>
 
 export const getDraft = (id: string, draftId: string) =>
   call<TaskDraft>(`/${id}/draft-outcome/${draftId}`);
+
+/** Spec 012 FR-AGT-AUTO-02 — Claude proposes tasks for a goal; nothing is
+ *  saved until a proposal is confirmed. */
+export const createGoal = (goal: string) =>
+  call<{ goal_id: string; status: "queued" }>("/goals", { method: "POST", ...body({ goal }) });
+
+export const getGoal = (goalId: string) => call<TaskGoal>(`/goals/${encodeURIComponent(goalId)}`);
+
+/** Without `draft`, the proposal is confirmed as Claude wrote it. */
+export const confirmGoalCandidate = (goalId: string, index: number, draft?: TaskGoalDraftIn) =>
+  call<TaskOut>(`/goals/${encodeURIComponent(goalId)}/confirm`, {
+    method: "POST",
+    ...body(draft ? { index, draft } : { index }),
+  });
+
+export const dropGoalCandidate = (goalId: string, index: number) =>
+  call<{ dropped: true }>(`/goals/${encodeURIComponent(goalId)}/drop`, { method: "POST", ...body({ index }) });
 
 export const handBackTask =(id: string, note: string) =>
   call<TaskOut>(`/${id}/hand-back`, { method: "POST", ...body({ note }) });

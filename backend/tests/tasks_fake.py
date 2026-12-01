@@ -34,6 +34,12 @@ Spec 012 S3 adds 079: the tasks budget's usage log (`task_ai_usage`, with its
 checks, and `task_ai_spend`), drafts (one queued per task and requester) and
 readings (one per submission), each with its checks; rows are stamped by
 `ai_jobs._now`, which tests fix.
+
+Spec 012 S4 adds 080: the actor kind `agent`, confined as 080's `task_apply`
+confines it (an approval's columns, the series' next occurrence, links to a
+`$ref:` task); `tasks.routine` and its check; a reading's `approved_at` and
+`told_send_id`; and goals (one queued per person) with `task_goal_mark` and
+`task_goal_finish`.
 """
 
 from __future__ import annotations
@@ -75,6 +81,20 @@ AI_JOBS = ("task_draft", "task_verdict", "task_goal")
 AI_OUTCOMES = ("ok", "invalid_output", "failed", "timed_out")
 #: 079 `task_drafts` and `task_verdicts` status checks.
 AI_STATUSES = ("queued", "done", "failed", "skipped")
+#: 080 `task_apply`: the columns an `agent` approval may write.
+AGENT_APPROVAL_COLUMNS = frozenset(
+    {
+        "status",
+        "completed_at",
+        "submitted_at",
+        "accepted_at",
+        "waiting_on_id",
+        "waiting_on_text",
+        "recurrence_spawned",
+    }
+)
+#: 080 `task_goals` status check.
+GOAL_STATUSES = ("queued", "ready", "closed", "failed", "skipped")
 
 
 def public_task_store_names() -> list[str]:
@@ -113,6 +133,8 @@ class FakeTaskStore:
         self.rows.setdefault("task_ai_usage", {})
         self.rows.setdefault("task_drafts", {})
         self.rows.setdefault("task_verdicts", {})
+        # 080: goals (a work table).
+        self.rows.setdefault("task_goals", {})
         # D15: the switches, off unless a test turns them on.
         self.agent_switches = outcomes.OFF
 
@@ -555,6 +577,10 @@ class FakeTaskStore:
             row = self.rows["task_followups"].get(followup_id)
             if row is not None and row["told_send_id"] is None:
                 row["told_send_id"] = send["id"]
+        for verdict_id in told.get("verdicts", []):
+            row = self.rows["task_verdicts"].get(verdict_id)
+            if row is not None and row.get("told_send_id") is None:
+                row["told_send_id"] = send["id"]
         return {
             "send_id": send["id"],
             "followups": [{"task_id": f["task_id"], "id": f["id"]} for f in added],
@@ -569,6 +595,9 @@ class FakeTaskStore:
         for f in followups.values():
             if f["told_send_id"] == send_id:
                 f["told_send_id"] = None
+        for v in self.rows["task_verdicts"].values():
+            if v.get("told_send_id") == send_id:
+                v["told_send_id"] = None
 
     def release_stale_agent_sends(self, before: str) -> int:
         stale = [
@@ -743,6 +772,8 @@ class FakeTaskStore:
             "generated_at": None,
             "error_public": None,
             "created_at": ai_jobs._now().isoformat(),
+            "approved_at": None,
+            "told_send_id": None,
         }
         self.rows["task_verdicts"][row["id"]] = row
         return dict(row)
@@ -776,6 +807,11 @@ class FakeTaskStore:
             if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
                 row.update(status="failed", error_public=ai_rules.LATE)
                 counts["verdicts"] += 1
+        counts["goals"] = 0
+        for row in self.rows["task_goals"].values():
+            if row["status"] == "queued" and _at(row["created_at"]) < _at(before):
+                row.update(status="failed", error_public=ai_rules.LATE, finished_at=now)
+                counts["goals"] += 1
         return counts
 
     def delete_drafts_before(self, before: str) -> int:
@@ -784,13 +820,130 @@ class FakeTaskStore:
             del self.rows["task_drafts"][k]
         return len(old)
 
+    # -- the agent decides (080) ----------------------------------------------
+
+    def approved_since(self, since: str) -> list[dict[str, Any]]:
+        rows = [
+            {k: t.get(k) for k in ("id", "title", "created_by", "assignee_id", "completed_at")}
+            for t in self.rows["tasks"].values()
+            if t.get("workspace_id") is None
+            and not t.get("deleted_at")
+            and t.get("outcome") is not None
+            and t["status"] == "done"
+            and t.get("completed_at")
+            and _at(t["completed_at"]) >= _at(since)
+            and t.get("created_by") != t.get("assignee_id")
+        ]
+        return sorted(rows, key=lambda r: r["id"])
+
+    def untold_agent_approvals(self) -> list[dict[str, Any]]:
+        rows = []
+        for v in self.rows["task_verdicts"].values():
+            if v.get("approved_at") and v.get("told_send_id") is None:
+                t = self.rows["tasks"].get(v["task_id"])
+                if not t or t.get("deleted_at"):
+                    continue
+                task = {
+                    k: t.get(k) for k in ("id", "title", "created_by", "assignee_id", "deleted_at")
+                }
+                rows.append({"id": v["id"], "approved_at": v["approved_at"], "task": task})
+        return sorted(rows, key=lambda r: r["id"])
+
+    def mark_verdict_approved(self, verdict_id: str, at: str) -> None:
+        row = self.rows["task_verdicts"].get(verdict_id)
+        if row is not None and row.get("approved_at") is None:
+            row["approved_at"] = at
+
+    @staticmethod
+    def _goal_check(row: dict[str, Any]) -> None:
+        """080 `task_goals`' checks."""
+        goal, candidates = row.get("goal"), row.get("candidates")
+        if (
+            row["status"] not in GOAL_STATUSES
+            or (goal is not None and not 1 <= len(goal.strip()) <= 1000)
+            or (
+                candidates is not None
+                and not (isinstance(candidates, list) and len(candidates) <= 8)
+            )
+            or len(row.get("error_public") or "") > 500
+        ):
+            raise CheckViolation(f"task_goals violates a check: {row['status']}")
+
+    def create_goal(self, user_id: str, goal: str) -> dict[str, Any] | None:
+        """080 `task_goals_one_queued`: None while the person has one queued."""
+        if any(
+            g["user_id"] == user_id and g["status"] == "queued"
+            for g in self.rows["task_goals"].values()
+        ):
+            return None
+        row = {
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "status": "queued",
+            "goal": goal,
+            "candidates": None,
+            "error_public": None,
+            "created_at": ai_jobs._now().isoformat(),
+            "finished_at": None,
+        }
+        self._goal_check(row)
+        self.rows["task_goals"][row["id"]] = row
+        return dict(row)
+
+    def get_goal(self, goal_id: str) -> dict[str, Any] | None:
+        row = self.rows["task_goals"].get(goal_id)
+        return (
+            {
+                **row,
+                "candidates": [dict(c) for c in row["candidates"]]
+                if row["candidates"]
+                else row["candidates"],
+            }
+            if row
+            else None
+        )
+
+    def finish_goal(self, goal_id: str, values: dict[str, Any]) -> None:
+        row = self.rows["task_goals"].get(goal_id)
+        if row is None or row["status"] != "queued":
+            return
+        self._goal_check({**row, **values})
+        row.update(values)
+
+    def mark_goal_candidate(self, goal_id: str, index: int, handled: bool) -> bool:
+        """080 `task_goal_mark`."""
+        row = self.rows["task_goals"].get(goal_id)
+        if row is None or row["status"] != "ready":
+            return False
+        for c in row["candidates"] or []:
+            if c["index"] == index and c["handled"] is (not handled):
+                c["handled"] = handled
+                return True
+        return False
+
+    def close_goal(self, goal_id: str) -> bool:
+        """080 `task_goal_finish`."""
+        row = self.rows["task_goals"].get(goal_id)
+        if row is None or row["status"] != "ready":
+            return False
+        if any(not c["handled"] for c in row["candidates"] or []):
+            return False
+        row.update(status="closed", goal=None, candidates=None)
+        return True
+
+    def delete_goals_before(self, before: str) -> int:
+        old = [k for k, r in self.rows["task_goals"].items() if _at(r["created_at"]) < _at(before)]
+        for k in old:
+            del self.rows["task_goals"][k]
+        return len(old)
+
     # -- task_apply (049), with 047's checks ---------------------------------
 
     def apply(self, actor: dict[str, Any], ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """task_apply (data-model §5.2): all ops or none."""
         self.applied.append((actor, ops))
         who = actor.get("user_id")
-        if actor.get("kind") not in ("user", "system", "import") or (
+        if actor.get("kind") not in ("user", "system", "import", "agent") or (
             actor.get("kind") != "system" and not who
         ):
             raise _refuse("CRM22", "A task change needs an actor.")
@@ -817,7 +970,9 @@ class FakeTaskStore:
             self.crm.rows, self.crm.audit[audit_len:] = snapshot, []
             raise
 
-    def _allowed(self, actor: dict[str, Any], table: str, subject: dict[str, Any]) -> bool:
+    def _allowed(
+        self, actor: dict[str, Any], table: str, subject: dict[str, Any], op: dict[str, Any]
+    ) -> bool:
         if table == "task_import_runs":
             # 049: the actor is the run's uploader.
             return subject.get("uploader_id") == actor.get("user_id")
@@ -828,6 +983,33 @@ class FakeTaskStore:
         if task is None:
             return False
         who = actor.get("user_id")
+        if actor["kind"] == "agent":
+            # 080: the requester's approval, its series' next occurrence and
+            # that occurrence's links (a `$ref:` task), as sent.
+            sent = op.get("values") or {}
+            return (
+                task.get("workspace_id") is None
+                and task.get("created_by") == who
+                and (
+                    (
+                        table == "tasks"
+                        and op["op"] == "update"
+                        and sent.get("status") == "done"
+                        and set(sent) <= AGENT_APPROVAL_COLUMNS
+                    )
+                    or (
+                        table == "tasks"
+                        and op["op"] == "insert"
+                        and "series_id" in sent
+                        and "created_by" in sent
+                    )
+                    or (
+                        table == "task_links"
+                        and op["op"] == "insert"
+                        and str(sent.get("task_id") or "").startswith("$ref:")
+                    )
+                )
+            )
         if task.get("workspace_id") is not None:
             return any(
                 m["workspace_id"] == task["workspace_id"] and m["user_id"] == who
@@ -952,7 +1134,7 @@ class FakeTaskStore:
             if table == "inbox_items":
                 # 055: no creator column; the owner is the item's.
                 del row["created_by"]
-            if not self._allowed(actor, table, row):
+            if not self._allowed(actor, table, row, op):
                 raise _refuse("CRM04", "No such task.")
             if table == "tasks":
                 self._parent_check(row)
@@ -972,7 +1154,7 @@ class FakeTaskStore:
             return {"ref": op.get("ref"), "id": row["id"], "row": dict(row)}
 
         row = rows.get(op.get("id"))
-        if row is None or not self._allowed(actor, table, row):
+        if row is None or not self._allowed(actor, table, row, op):
             raise _refuse("CRM04", "No such task.")
         if op.get("expect_updated_at") and _at(op["expect_updated_at"]) != _at(row["updated_at"]):
             raise _refuse(

@@ -90,6 +90,10 @@ import { cn } from "@/lib/utils";
  * outcome and checks being edited (nothing is saved until Save), and
  * Claude's reading of a submission's evidence, one line per check, which the
  * requester weighs before deciding.
+ *
+ * Spec 012 S4 (FR-AGT-AUTO-04, -05): "Routine", which the requester turns on
+ * for a task with an outcome so the task agent approves it when Claude reads
+ * every check as met; the agent's approvals show as "Task agent" in history.
  */
 
 const MAX_CRITERIA = 5;
@@ -435,6 +439,26 @@ function Outcome({
           )}
           {task.sign_off.following && !task.sign_off.may.set_follow && (
             <p className="text-xs text-muted-foreground">The task agent may check in on this task.</p>
+          )}
+          {task.sign_off.may.set_routine && (
+            <div className="flex items-start gap-3">
+              <input
+                id="task-routine"
+                type="checkbox"
+                className="mt-1 size-4"
+                checked={task.sign_off.routine}
+                disabled={saving}
+                onChange={(e) => onSave({ routine: e.target.checked })}
+              />
+              <label htmlFor="task-routine" className="text-sm">
+                Routine: the task agent approves it when Claude reads every check as met
+              </label>
+            </div>
+          )}
+          {task.sign_off.routine && !task.sign_off.may.set_routine && (
+            <p className="text-xs text-muted-foreground">
+              Routine: the task agent approves it when Claude reads every check as met
+            </p>
           )}
           {may.set_outcome && (
             <Button size="sm" variant="outline" disabled={saving} onClick={startEditing}>
@@ -1250,7 +1274,8 @@ export function TaskPanel({
                     {task.history.map((entry, i) => (
                       <li key={`${entry.at}-${i}`}>
                         <span className="text-muted-foreground">
-                          {new Date(entry.at).toLocaleString()} · {entry.actor_name ?? "The system"} ·{" "}
+                          {new Date(entry.at).toLocaleString()} ·{" "}
+                          {entry.actor_kind === "agent" ? "Task agent" : (entry.actor_name ?? "The system")} ·{" "}
                         </span>
                         {entry.action}
                         {entry.changes.map((c) => (

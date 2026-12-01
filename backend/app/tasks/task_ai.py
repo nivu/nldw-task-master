@@ -8,6 +8,7 @@ Ids only, never text; no result kept (`ignore_result=True`).
 |---|---|---|
 | `crm_ai.task_draft` | enqueued by `POST /tasks/{id}/draft-outcome` | one draft (FR-AGT-AI-01) |
 | `crm_ai.task_verdict` | enqueued by a submission | one reading (FR-AGT-AI-02) |
+| `crm_ai.task_goal` | enqueued by `POST /tasks/goals` | one goal's proposals (FR-AGT-AUTO-02) |
 """
 
 from __future__ import annotations
@@ -36,3 +37,14 @@ def task_draft(draft_id: str) -> dict:
 def task_verdict(verdict_id: str) -> dict:
     """FR-AGT-AI-02 — one queued reading of a submission, from its id."""
     return ai_jobs.verdict(verdict_id)
+
+
+@celery_app.task(
+    name="crm_ai.task_goal",
+    ignore_result=True,
+    soft_time_limit=ai_jobs.SOFT_SECONDS,
+    time_limit=ai_jobs.HARD_SECONDS,
+)
+def task_goal(goal_id: str) -> dict:
+    """FR-AGT-AUTO-02 — one queued goal's proposals, from its id."""
+    return ai_jobs.goal(goal_id)
