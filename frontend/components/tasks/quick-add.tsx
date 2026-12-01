@@ -168,7 +168,7 @@ export function QuickAdd({
   }
 
   return (
-    <div className={cn("relative", className)} data-testid="quick-add">
+    <div className={cn("md:relative", className)} data-testid="quick-add">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -206,7 +206,7 @@ export function QuickAdd({
 
       {line && (current || error) && (
         <div
-          className="absolute left-0 top-full z-50 mt-1 w-80 max-w-[calc(100vw-2rem)] space-y-2 rounded-lg border bg-background p-3 text-sm shadow-lg"
+          className="absolute inset-x-4 top-full z-50 mt-1 space-y-2 md:inset-x-auto md:left-0 md:w-80 rounded-lg border bg-background p-3 text-sm shadow-lg"
           data-testid="quick-add-preview"
         >
           {error && (
