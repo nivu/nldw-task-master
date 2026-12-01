@@ -310,7 +310,7 @@ test.describe("the management layer (spec 003)", () => {
     await expect(page.locator("header").getByRole("link", { name: "Projects" })).toHaveCount(0);
     await page.goto("/projects");
     // Since leads run projects (FR-ROLE-07), the refusal is the lead-tier one.
-    await expect(page.getByRole("alert").filter({ hasText: /Only a lead can/i })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: /Only a lead, manager or admin can do that/i })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Projects" })).toHaveCount(0);
   });
 

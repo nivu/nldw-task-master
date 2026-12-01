@@ -825,7 +825,14 @@ test.describe("dashboard and export (S11b)", () => {
 
     await signIn(page, PEOPLE.manager);
     await page.goto("/crm/academy/companies");
+    // The search applies after a pause in typing, and the tagged company is
+    // already on the unfiltered list, so wait for the list to re-query with
+    // the search before exporting.
+    const searched = page.waitForResponse(
+      (r) => r.url().includes("/api/v1/crm/query") && r.request().postDataJSON()?.spec?.q === tag && r.ok()
+    );
     await page.getByRole("searchbox").fill(tag);
+    await searched;
     await expect(page.getByRole("link", { name: `${tag} College` })).toBeVisible();
     await page.getByRole("button", { name: "Export", exact: true }).click();
     const [download] = await Promise.all([
