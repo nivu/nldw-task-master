@@ -14,6 +14,7 @@ come before `/tasks/{id}`.
 from __future__ import annotations
 
 from app.api.tasks import (
+    agent,
     brief,
     comments,
     inbox,
@@ -30,6 +31,7 @@ ROUTERS = [
     brief.router,
     comments.router,
     signoff.router,
+    agent.router,
     templates.router,
     voice.router,
     inbox.router,

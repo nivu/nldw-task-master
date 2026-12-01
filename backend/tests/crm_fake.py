@@ -358,6 +358,8 @@ DEFAULTS = {
         "outcome": None,
         "criteria": [],
         "submitted_at": None,
+        # 012 (078).
+        "follow": True,
         **_FLAGS,
         **_TRASH,
     },

@@ -275,7 +275,9 @@ Message `text` (the notification fallback) and the email's subject: "Your
 tasks today, from the task agent". Links are `{FRONTEND_URL}/tasks?task=<id>`,
 or `{FRONTEND_URL}/crm?task=<id>` for a `crm_only` person, which the CRM's
 landing page forwards to `/crm/<last workspace key>/my-tasks?task=<id>`. Titles and notes are escaped for mrkdwn
-(`&`, `<`, `>`); an outcome is cut at 300 characters. Over the caps, the last
+(`&`, `<`, `>`); an outcome, and on Slack a decision's note, is cut at 300
+characters (as built: so one item stays inside Slack's 3,000-character
+section). Over the caps, the last
 line of the part reads "More are in the portal." No link is a URL button
 (Slack would post an interaction for it).
 

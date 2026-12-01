@@ -389,6 +389,10 @@ FIXTURES: dict[tuple[str, str], Callable[[Sweep, str], list[Answer]]] = {
     ("POST", f"{TASKS}/{{id}}/send-back"): lambda s, who: _each(
         s, who, "POST", "/send-back", json={"note": "Add the date"}
     ),
+    # 012 S2 (NFR-AGT-03).
+    ("POST", f"{TASKS}/{{id}}/checkin"): lambda s, who: _each(
+        s, who, "POST", "/checkin", json={"answer": "on_track"}
+    ),
     ("GET", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(s, who, "GET", "/comments"),
     ("POST", f"{TASKS}/{{id}}/comments"): lambda s, who: _each(
         s, who, "POST", "/comments", json={"body": "x"}
@@ -417,6 +421,13 @@ FIXTURES: dict[tuple[str, str], Callable[[Sweep, str], list[Answer]]] = {
     ],
     ("tool", "task_complete"): lambda s, who: [
         _tool(task_tools.task_complete(Ctx(who), i)) for i in s.ids
+    ],
+    # 012 S2 (FR-AGT-FOL-09, NFR-AGT-03).
+    ("tool", "task_submit"): lambda s, who: [
+        _tool(task_tools.task_submit(Ctx(who), i, "x")) for i in s.ids
+    ],
+    ("tool", "task_send_back"): lambda s, who: [
+        _tool(task_tools.task_send_back(Ctx(who), i, "x")) for i in s.ids
     ],
     ("tool", "inbox_add"): lambda s, who: [_tool(task_tools.inbox_add(Ctx(who), "idea", "x"))],
     # -- existing routes and tools that read tasks ------------------------

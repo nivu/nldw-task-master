@@ -9,6 +9,7 @@ triggered by accident; imported in `app/tasks/__init__.py`.
 | `tasks.send_notice` | enqueued on the event | ids only; text built at send; once per task, event, recipient and time (FR-TASK-DEL-07) |
 | `tasks.transcribe_voice` | enqueued on upload | `ignore_result=True`; writes the transcript to the upload row and returns nothing; deletes the audio in `finally` (FR-TASK-VOICE-02, -05) |
 | `tasks.voice_sweep` | every 30 min | deletes audio and transcripts before they are 24 hours old, failed ones included (FR-TASK-VOICE-02, -05) |
+| `tasks.agent_tick` | hourly at minute 23 | spec 012 S2: the task agent's daily message, inside each person's 10:00–17:00 (FR-AGT-FOL-02, -04) |
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from app.services.tasks import notices, store, voice
+from app.services.tasks import agent, notices, store, voice
 from app.worker import celery_app
 
 logger = logging.getLogger("nldw-task-master")
@@ -44,10 +45,13 @@ def purge_deleted() -> int:
 
 
 @celery_app.task(name="tasks.send_notice")
-def send_notice(task_id: str, event: str, recipient_id: str, occurred_at: str) -> dict:
+def send_notice(
+    task_id: str, event: str, recipient_id: str, occurred_at: str, by: str | None = None
+) -> dict:
     """FR-TASK-DEL-01, -05, -07 — one delegation message, from ids only; the
-    text is built when it is sent, and a retry sends nothing twice."""
-    return notices.send(task_id, event, recipient_id, occurred_at)
+    text is built when it is sent, and a retry sends nothing twice. `by`
+    (012 FR-AGT-MSG-04) is who acted; a job queued before it has none."""
+    return notices.send(task_id, event, recipient_id, occurred_at, by)
 
 
 @celery_app.task(name="tasks.transcribe_voice", ignore_result=True)
@@ -63,3 +67,9 @@ def voice_sweep() -> int:
     """FR-TASK-VOICE-02, -05 — deletes every voice note's audio and
     transcript before it is 24 hours old, failed ones included."""
     return voice.sweep()
+
+
+@celery_app.task(name="tasks.agent_tick")
+def agent_tick() -> dict:
+    """FR-AGT-FOL-02, -04 — hourly; sends only inside each person's 10:00–17:00."""
+    return agent.tick()

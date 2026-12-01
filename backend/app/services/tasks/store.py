@@ -22,6 +22,7 @@ from typing import Any
 
 from postgrest.exceptions import APIError
 
+from app.domain.tasks import outcomes
 from app.services import settings_store
 from app.services import supabase as db
 from app.services.crm import CrmRefused
@@ -45,6 +46,13 @@ _PAGE = 1000
 #: The audit's names of a task's rows, before and after the rename (FR-TASK-CHG-07).
 _TASK_TABLES = ("tasks", "crm_tasks")
 _LINK_TABLES = ("task_links", "crm_task_links")
+#: Plan §12.3 — what the hourly job reads of a followed task.
+_FOLLOWED_COLUMNS = (
+    "id, title, outcome, criteria, due_on, status, created_by, assignee_id, "
+    "updated_at, submitted_at, follow, workspace_id"
+)
+#: A check-in with whether its message was sent (078 `task_followups.send_id`).
+_FOLLOWUP_COLUMNS = "*, send:task_agent_sends!task_followups_send_id_fkey(sent_at)"
 
 
 #: 053 (data-model §2.8): a second next occurrence of one due date, in a race.
@@ -615,3 +623,178 @@ def default_level() -> int:
         return int(settings_store.get("tasks_default_level", 0))
     except (TypeError, ValueError):
         return 0
+
+
+def switches() -> outcomes.Switches:
+    """D15 — the settings of S2 to S4. Only a stored JSON `true` is on: a
+    string, another value or a failed read is off."""
+    try:
+        return outcomes.Switches(
+            followups=settings_store.get("tasks_agent_followups", False) is True
+        )
+    except Exception:
+        return outcomes.OFF
+
+
+# ---------------------------------------------------------------------------
+# The agent's records — spec 012 FR-AGT-FOL-04, -07 (078)
+# ---------------------------------------------------------------------------
+
+
+def _followup(row: dict[str, Any]) -> dict[str, Any]:
+    send = row.pop("send", None) or {}
+    return {**row, "sent": send.get("sent_at") is not None}
+
+
+def followed_tasks() -> list[dict[str, Any]]:
+    """FR-AGT-FOL-01 — the live tasks with no workspace that carry an
+    outcome, are Open or Waiting, keep "Agent follows up" on and are someone
+    else's to do (`tasks_followed`), every row, page by page."""
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = (
+            db.supabase.table("tasks")
+            .select(_FOLLOWED_COLUMNS)
+            .is_("workspace_id", "null")
+            .is_("deleted_at", "null")
+            .not_.is_("outcome", "null")
+            .in_("status", ["open", "waiting"])
+            .eq("follow", True)
+            .order("id")
+            .range(offset, offset + _PAGE - 1)
+            .execute()
+            .data
+            or []
+        )
+        rows += page
+        if len(page) < _PAGE:
+            break
+        offset += _PAGE
+    return [r for r in rows if r.get("created_by") != r.get("assignee_id")]
+
+
+def followups_for(task_ids: list[str]) -> list[dict[str, Any]]:
+    """These tasks' check-ins, newest first, each with `sent`."""
+    if not task_ids:
+        return []
+    rows = _in_batches(
+        lambda: db.supabase.table("task_followups").select(_FOLLOWUP_COLUMNS), "task_id", task_ids
+    )
+    rows.sort(key=lambda r: r["id"])
+    rows.sort(key=lambda r: datetime.fromisoformat(str(r["asked_at"])), reverse=True)
+    return [_followup(r) for r in rows]
+
+
+def get_followup(followup_id: str) -> dict[str, Any] | None:
+    """One check-in, with `sent`."""
+    rows = (
+        db.supabase.table("task_followups")
+        .select(_FOLLOWUP_COLUMNS)
+        .eq("id", followup_id)
+        .execute()
+        .data
+    )
+    return _followup(rows[0]) if rows else None
+
+
+def open_followup(task_id: str, person_id: str) -> dict[str, Any] | None:
+    """The person's newest unanswered check-in on the task whose message was
+    sent, or None (FR-AGT-FOL-11)."""
+    rows = (
+        db.supabase.table("task_followups")
+        .select(_FOLLOWUP_COLUMNS)
+        .eq("task_id", task_id)
+        .eq("person_id", person_id)
+        .is_("answer", "null")
+        .order("asked_at", desc=True)
+        .execute()
+        .data
+        or []
+    )
+    sent = [f for f in map(_followup, rows) if f["sent"]]
+    return sent[0] if sent else None
+
+
+def get_agent_send(send_id: str) -> dict[str, Any] | None:
+    """One day's message record."""
+    rows = db.supabase.table("task_agent_sends").select("*").eq("id", send_id).execute().data
+    return rows[0] if rows else None
+
+
+def claim_agent_send(
+    person_id: str, local_date: str, followups: list[dict[str, Any]], told: dict[str, list[str]]
+) -> dict[str, Any] | None:
+    """Data-model §8.5 `task_agent_claim` — `{send_id, followups: [{task_id,
+    id}]}`, or None when the person's day is claimed already."""
+    return (
+        rpc(
+            "task_agent_claim",
+            {
+                "p_person": person_id,
+                "p_local_date": local_date,
+                "p_followups": followups,
+                "p_told": told,
+            },
+        )
+        or None
+    )
+
+
+def release_agent_send(send_id: str) -> None:
+    """Frees the day: deletes the record and, by cascade, its check-ins."""
+    db.supabase.table("task_agent_sends").delete().eq("id", send_id).execute()
+
+
+def release_stale_agent_sends(before: str) -> int:
+    """Frees each day claimed before `before` and never sent (a run that
+    stopped between claim and send); how many."""
+    rows = (
+        db.supabase.table("task_agent_sends")
+        .delete()
+        .is_("sent_at", "null")
+        .lt("claimed_at", before)
+        .execute()
+        .data
+        or []
+    )
+    return len(rows)
+
+
+def mark_agent_sent(send_id: str, sent_at: str, channel: str, slack_user_id: str | None) -> None:
+    """Records when the day's message went, through which channel, and to
+    which Slack user."""
+    db.supabase.table("task_agent_sends").update(
+        {"sent_at": sent_at, "channel": channel, "slack_user_id": slack_user_id}
+    ).eq("id", send_id).execute()
+
+
+def answer_followup(
+    followup_id: str, person_id: str, answer: str, note: str | None, due_on: str | None
+) -> bool:
+    """Data-model §8.5 `task_followup_answer` — true when this call answered
+    it."""
+    return bool(
+        rpc(
+            "task_followup_answer",
+            {
+                "p_followup": followup_id,
+                "p_person": person_id,
+                "p_answer": answer,
+                "p_note": note,
+                "p_due_on": due_on,
+            },
+        )
+    )
+
+
+def unanswer_followup(followup_id: str) -> None:
+    """Data-model §8.5 `task_followup_unanswer`."""
+    rpc("task_followup_unanswer", {"p_followup": followup_id})
+
+
+def set_followup_comment(followup_id: str, comment_id: str) -> None:
+    """The `checkin` comment that holds the answer."""
+    db.supabase.table("task_followups").update({"comment_id": comment_id}).eq(
+        "id", followup_id
+    ).execute()

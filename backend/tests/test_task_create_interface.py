@@ -148,7 +148,8 @@ class TestTheShape:
         hints = typing.get_type_hints(TaskActor)
         assert hints["user"] is CurrentUser
         assert hints["kind"] == Literal["user", "system", "import"]
-        assert hints["channel"] == Literal["web", "mcp"] | None
+        # 012 FR-AGT-CHG-11: a check-in answered from Slack.
+        assert hints["channel"] == Literal["web", "mcp", "slack"] | None
         assert hints["suggestion_id"] == UUID | None
 
     def test_task_link_in(self):
@@ -324,6 +325,16 @@ class TestOnlyTheRule2Fields:
         )
         assert out["assignee"] == {"id": NAV["id"], "name": "Navaneeth"}
         assert out["may"] == {"edit": True, "status_only": False, "delete": True}
+        # 012 S2 (012 contracts §7.1).
+        assert set(out["sign_off"]) == {"needed", "submitted_at", "follow", "following", "may"}
+        assert set(out["sign_off"]["may"]) == {
+            "set_outcome",
+            "submit",
+            "approve",
+            "send_back",
+            "set_follow",
+        }
+        assert (out["sign_off"]["follow"], out["sign_off"]["following"]) == (True, False)
 
 
 class TestWorkspace:
@@ -605,7 +616,8 @@ class TestTheWrite:
         assert "workspace_id" not in sent
 
     @pytest.mark.parametrize(
-        ("kind", "channel"), [("user", "web"), ("user", "mcp"), ("import", None)]
+        ("kind", "channel"),
+        [("user", "web"), ("user", "mcp"), ("user", "slack"), ("import", None)],
     )
     def test_the_audit_row_has_actor_kind_and_channel(self, world, kind, channel):
         out = create_task(actor(NAV, kind=kind, channel=channel), make())

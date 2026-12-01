@@ -22,7 +22,7 @@ logger = logging.getLogger("nldw-task-master")
 _TIMEOUT_SECONDS = 15
 
 
-def send(message) -> bool:  # noqa: ANN001 - app.services.notify.Message, avoids a cycle
+def send(message, *, log_address: bool = True) -> bool:  # noqa: ANN001 - notify.Message, avoids a cycle
     if not settings.SMTP_HOST:
         return False
 
@@ -44,5 +44,8 @@ def send(message) -> bool:  # noqa: ANN001 - app.services.notify.Message, avoids
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD.get_secret_value())
         server.send_message(mail)
 
-    logger.info('{"event": "email_sent", "to": "%s"}', message.recipient_email)
+    if log_address:
+        logger.info('{"event": "email_sent", "to": "%s"}', message.recipient_email)
+    else:
+        logger.info('{"event": "email_sent"}')
     return True

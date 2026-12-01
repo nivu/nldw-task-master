@@ -99,7 +99,16 @@ class TestSettingAnOutcome:
         assert task["sign_off"] == {
             "needed": True,
             "submitted_at": None,
-            "may": {"set_outcome": True, "submit": False, "approve": True, "send_back": False},
+            # 012 S2 (contracts §7.1): off until `tasks_agent_followups` is on.
+            "follow": True,
+            "following": False,
+            "may": {
+                "set_outcome": True,
+                "submit": False,
+                "approve": True,
+                "send_back": False,
+                "set_follow": False,
+            },
         }
 
     def test_the_assignee_sees_it_and_may_submit(self, world):
@@ -111,6 +120,7 @@ class TestSettingAnOutcome:
             "submit": True,
             "approve": False,
             "send_back": False,
+            "set_follow": False,
         }
         assert seen["sign_off_notes"] == []
 

@@ -229,3 +229,11 @@ celery_app.conf.beat_schedule.update(
         },
     }
 )
+
+# ---------------------------------------------------------------------------
+# Spec 012 — agent-run tasks, plan §12.7. Hourly at minute 23, off
+# ops.nudge_today (minute 0), crm_ai.capture (minute 7) and the quarter hours.
+# ---------------------------------------------------------------------------
+celery_app.conf.beat_schedule.update(
+    {"tasks-agent-tick": {"task": "tasks.agent_tick", "schedule": crontab(minute=23)}}
+)

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { CheckIn } from "@/components/tasks/check-in";
 import { LinkPicker, type PickedLink } from "@/components/tasks/link-picker";
 import { PersonPicker } from "@/components/tasks/person-picker";
 import { FOCUS_CLASS, SELECT_CLASS } from "@/components/tasks/task-row";
@@ -26,6 +27,7 @@ import { errorMessage } from "@/lib/api/portal";
 import {
   acceptTask,
   addTaskComment,
+  answerCheckin,
   addTaskLink,
   completeTask,
   deleteTaskComment,
@@ -76,6 +78,10 @@ import { cn } from "@/lib/utils";
  * requester writes what done looks like and up to five checks; the assignee
  * submits with a note; the requester approves (marks it done) or sends it
  * back with what is missing. What the reader may do follows `sign_off.may`.
+ *
+ * Spec 012 S2 (FR-AGT-FOL-10, -11): the task agent's check-in, answered here
+ * by the person it was asked of; and "Agent follows up", which the
+ * requester turns on or off in the Outcome block.
  */
 
 const MAX_CRITERIA = 5;
@@ -282,6 +288,24 @@ function Outcome({
                 : `${requester} signs this off when it is finished.`}
             </p>
           )}
+          {task.sign_off.may.set_follow && (
+            <div className="flex items-start gap-3">
+              <input
+                id="task-follow"
+                type="checkbox"
+                className="mt-1 size-4"
+                checked={task.sign_off.follow}
+                disabled={saving}
+                onChange={(e) => onSave({ follow: e.target.checked })}
+              />
+              <label htmlFor="task-follow" className="text-sm">
+                Agent follows up
+              </label>
+            </div>
+          )}
+          {task.sign_off.following && !task.sign_off.may.set_follow && (
+            <p className="text-xs text-muted-foreground">The task agent may check in on this task.</p>
+          )}
           {may.set_outcome && (
             <Button size="sm" variant="outline" disabled={saving} onClick={startEditing}>
               {task.outcome ? "Change the outcome" : "Add an outcome"}
@@ -388,7 +412,7 @@ function Outcome({
             <li key={n.id} className="rounded-md bg-muted/50 p-2">
               <p className="text-xs text-muted-foreground">
                 {n.author.name ?? "Someone"} · {new Date(n.created_at).toLocaleString()} ·{" "}
-                {n.kind === "evidence" ? "submitted it" : "sent it back"}
+                {n.kind === "evidence" ? "submitted it" : n.kind === "checkin" ? "Check-in" : "sent it back"}
               </p>
               <p className="whitespace-pre-wrap">{n.body}</p>
             </li>
@@ -627,6 +651,15 @@ export function TaskPanel({
                     </Button>
                   </div>
                 </Field>
+              )}
+
+              {task.checkin && (
+                <CheckIn
+                  key={`checkin-${task.checkin.id}`}
+                  checkin={task.checkin}
+                  saving={saving}
+                  onAnswer={(a) => settle(() => answerCheckin(task.id, a))}
+                />
               )}
 
               {(task.outcome || task.sign_off.may.set_outcome) && (
@@ -1021,6 +1054,7 @@ export function TaskPanel({
                             {c.kind === "hand_back" && " · handed it back"}
                             {c.kind === "evidence" && " · submitted it"}
                             {c.kind === "sent_back" && " · sent it back"}
+                            {c.kind === "checkin" && " · Check-in"}
                           </p>
                           <p className="whitespace-pre-wrap">{c.body}</p>
                           {c.may_delete && (

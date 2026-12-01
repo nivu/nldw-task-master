@@ -18,6 +18,7 @@ from app.domain import timesheets as rules
 from app.domain.audit import actor_name
 from app.domain.calendar import period_of, today_in_company_tz
 from app.domain.rules import ALLOWANCE_CATEGORIES
+from app.domain.tasks import outcomes
 from app.schemas import (
     AbsenceConvertIn,
     AllocationIn,
@@ -881,6 +882,10 @@ def update_setting(key: str, payload: SettingUpdate, admin: AdminDep) -> dict:
         if isinstance(value, bool) or not str(value).strip().isdigit() or int(value) > 5:
             raise ProblemDetail(422, "tasks_default_level must be a whole number from 0 to 5.")
         value = int(value)
+    if key in outcomes.SWITCH_KEYS:
+        # 012 FR-AGT-ROLL-03, D15: the agent's switches are true or false only.
+        if not isinstance(value, bool):
+            raise ProblemDetail(422, f"{key} must be true or false.")
 
     row = db.update_setting(key, value, admin.id)
     settings_store.invalidate()

@@ -185,12 +185,14 @@ class TestNeverSent:
 
         # 008's jobs are the `tasks.*` namespace, and its only beat entries
         # are the purge and the voice sweep, so a new 008 job (a review
-        # sender included) fails here. 009's `crm_ai.review_expiry` is the
-        # CRM Review Queue's expiry, not the weekly review.
+        # sender included) fails here; 012 S2 adds the agent's hourly run
+        # (plan §12.7). 009's `crm_ai.review_expiry` is the CRM Review
+        # Queue's expiry, not the weekly review.
         beat = celery_app.conf.beat_schedule
         assert {k: v["task"] for k, v in beat.items() if v["task"].startswith("tasks.")} == {
             "tasks-purge-deleted": "tasks.purge_deleted",
             "tasks-voice-sweep": "tasks.voice_sweep",
+            "tasks-agent-tick": "tasks.agent_tick",
         }
         assert not [
             k for k, v in beat.items() if "review" in k and not v["task"].startswith("crm_ai.")

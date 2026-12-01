@@ -9,7 +9,8 @@ from its workspace's lists; every other label from `domain/tasks/labels`. No
 hours, cost or day-log field ever (FR-TASK-LOG-08).
 
 Spec 012 S1 adds `outcome`, `criteria` and `sign_off`
-(`domain/tasks/outcomes.state`), seen by whoever may see the task.
+(`domain/tasks/outcomes.state`), seen by whoever may see the task; S2 adds
+whether the agent follows it, from the switches and the requester's level.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from app.domain.tasks import delegation, labels, outcomes, rules, visibility
+from app.domain.tasks import delegation, labels, outcomes, rollout, rules, visibility
 from app.domain.tasks.visibility import TaskFacts, Viewer
 from app.services.crm import store as crm_store
 from app.services.crm.records import link_names
@@ -98,6 +99,10 @@ def present(viewer: Viewer, rows: list[dict[str, Any]], *, today: date) -> list[
     people = {p["id"]: p["display_name"] for p in profiles}
     # 012 FR-AGT-REV-07: a requester who has left signs nothing off.
     active = {p["id"] for p in profiles if p.get("is_active")}
+    # 012 FR-AGT-FOL-01: the agent follows only a requester's at level 5.
+    switches = store.switches()
+    default = store.default_level()
+    levels = {p["id"]: rollout.level_for(p, default) for p in profiles}
     # FR-TASK-VIS-04: a count holds only the subtasks this viewer may see,
     # each checked on its own (FR-TASK-DATA-09).
     children = store.subtasks(ids)
@@ -223,7 +228,12 @@ def present(viewer: Viewer, rows: list[dict[str, Any]], *, today: date) -> list[
                 "outcome": row.get("outcome"),
                 "criteria": row.get("criteria") or [],
                 "sign_off": outcomes.state(
-                    row, viewer.id, viewer.tasks_level, row.get("created_by") in active
+                    row,
+                    viewer.id,
+                    viewer.tasks_level,
+                    row.get("created_by") in active,
+                    requester_level=levels.get(row.get("created_by"), 0),
+                    switches=switches,
                 ),
             }
         )

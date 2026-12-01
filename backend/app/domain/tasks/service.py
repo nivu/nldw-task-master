@@ -27,11 +27,15 @@ Outcomes and sign-off (spec 012 S1, FR-AGT-OUT-01 to -06, FR-AGT-REV-01 to
 someone else is doing it, they submit it (`submit_task`) and only the
 requester marks it Done or sends it back (`send_back`). The rules are
 `domain/tasks/outcomes`; the three messages go whatever the actor's phase
-(FR-AGT-MSG-02).
+(FR-AGT-MSG-02), each naming the person who acted (FR-AGT-MSG-04). S2: the
+requester turns "Agent follows up" on or off (FR-AGT-FOL-10), and the
+person a check-in was sent to answers it (`answer_checkin`), kept as a
+`checkin` comment by them; the task itself is unchanged (FR-AGT-FOL-03, -11).
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -39,13 +43,23 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from app.api.deps import CurrentUser
-from app.domain.tasks import delegation, outcomes, recurrence, rollout, rules, visibility
+from app.domain.tasks import (
+    agent,
+    delegation,
+    outcomes,
+    recurrence,
+    rollout,
+    rules,
+    visibility,
+)
 from app.domain.tasks.errors import TaskRefused
 from app.schemas.tasks import TaskCreate, TaskLinkIn, TaskPatch
 from app.services.crm import notifications
 from app.services.crm import records as crm_records
 from app.services.crm import store as crm_store
 from app.services.tasks import notices, present, store, viewer
+
+logger = logging.getLogger("nldw-task-master")
 
 #: A CRM link's record type, as a person says it.
 _NOUNS = {"company": "company", "person": "person", "opportunity": "deal", "campaign": "campaign"}
@@ -89,7 +103,7 @@ SENT_BACK = "task.sent_back"
 class TaskActor:
     user: CurrentUser  # app.api.deps.CurrentUser (staff or crm_only)
     kind: Literal["user", "system", "import"] = "user"
-    channel: Literal["web", "mcp"] | None = None
+    channel: Literal["web", "mcp", "slack"] | None = None
     suggestion_id: UUID | None = None  # set only by 009's Review Queue approval
 
     def as_rpc(self) -> dict:
@@ -539,6 +553,9 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
         elif isinstance(value, date):
             value = value.isoformat()
         values["body" if name == "notes" else name] = value
+    # 012 FR-AGT-FOL-10: `follow: null` changes nothing.
+    if "follow" in values and values["follow"] is None:
+        del values["follow"]
 
     if "tags" in values:
         try:
@@ -581,6 +598,11 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
             task.me.tasks_level,
             removing="outcome" in values and values["outcome"] is None,
         )
+        if why:
+            raise TaskRefused(*why)
+    if "follow" in values:
+        # 012 FR-AGT-FOL-10: the requester only, at any level.
+        why = outcomes.follow_refusal(row, actor.user.id)
         if why:
             raise TaskRefused(*why)
     if "assignee_id" in values and row.get("submitted_at"):
@@ -656,7 +678,7 @@ def update_task(actor: TaskActor, task_id: str, patch: TaskPatch) -> dict:
     written = result[0]["row"]
     _notices(actor, task.me, row, written)
     if approved:
-        _tell(written, "approved", written["assignee_id"])
+        _tell(written, "approved", written["assignee_id"], actor.user.id)
     assigned = changes.get("assignee_id")
     spawned = result[1]["row"] if following else None
     return _after_write(actor, task, written, assigned=assigned, spawned=spawned)
@@ -685,7 +707,7 @@ def complete_task(actor: TaskActor, task_id: str) -> dict:
     written = result[0]["row"]
     _notices(actor, task.me, task.row, written)
     if approved:
-        _tell(written, "approved", written["assignee_id"])
+        _tell(written, "approved", written["assignee_id"], actor.user.id)
     return _after_write(actor, task, written, spawned=result[1]["row"] if following else None)
 
 
@@ -922,11 +944,12 @@ def hand_back(actor: TaskActor, task_id: str, note: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _tell(written: dict[str, Any], event: str, recipient_id: str | None) -> None:
-    """FR-AGT-MSG-01, -02 — one sign-off message, whatever the actor's phase:
-    the task carries an outcome only because its requester switched that on."""
+def _tell(written: dict[str, Any], event: str, recipient_id: str | None, by: str) -> None:
+    """FR-AGT-MSG-01, -02, -04 — one sign-off message, whatever the actor's
+    phase (the task carries an outcome only because its requester switched
+    that on), naming `by`, the person who acted."""
     if recipient_id:
-        notices.enqueue(written["id"], event, recipient_id, str(written["updated_at"]))
+        notices.enqueue(written["id"], event, recipient_id, str(written["updated_at"]), by=by)
 
 
 def _note_op(actor: TaskActor, task: _Loaded, note: str, kind: str) -> dict[str, Any]:
@@ -974,7 +997,7 @@ def submit_task(actor: TaskActor, task_id: str, note: str) -> dict:
             },
         ],
     )[1]["row"]
-    _tell(written, "submitted", written["created_by"])
+    _tell(written, "submitted", written["created_by"], actor.user.id)
     return _after_write(actor, task, written)
 
 
@@ -1006,8 +1029,79 @@ def send_back(actor: TaskActor, task_id: str, note: str) -> dict:
             },
         ],
     )[1]["row"]
-    _tell(written, "sent_back", written["assignee_id"])
+    _tell(written, "sent_back", written["assignee_id"], actor.user.id)
     return _after_write(actor, task, written)
+
+
+def answer_checkin(
+    actor: TaskActor,
+    task_id: str,
+    answer: str,
+    note: str | None,
+    due_on: date | None,
+    *,
+    followup_id: str | None = None,
+) -> dict:
+    """012 contracts §7.4, §7.5 — the person a check-in was sent to answers
+    it, once: the answer is kept as a `checkin` comment by them and the task
+    is unchanged (FR-AGT-FOL-03, -11). On the web the reader's own open
+    check-in is answered; from Slack, the one pressed (`followup_id`)."""
+    task = _load(actor, task_id)
+    if followup_id is not None:
+        followup = store.get_followup(followup_id)
+        if followup is None or followup["task_id"] != task_id:
+            raise TaskRefused(404, NO_SUCH_TASK)
+    else:
+        followup = store.open_followup(task_id, actor.user.id)
+        if followup is None:
+            raise TaskRefused(422, agent.NO_CHECKIN)
+    why = agent.answer_refusal(
+        followup, task.row, actor.user.id, answer, note, due_on, _today(actor)
+    )
+    if why:
+        raise TaskRefused(*why)
+    if not store.answer_followup(
+        followup["id"],
+        actor.user.id,
+        answer,
+        note,
+        due_on.isoformat() if due_on is not None else None,
+    ):
+        raise TaskRefused(422, agent.ANSWERED)
+    try:
+        written = store.apply(
+            actor.as_rpc(),
+            [_note_op(actor, task, agent.answer_text(answer, note, due_on), "checkin")],
+        )[0]["row"]
+    except Exception:
+        store.unanswer_followup(followup["id"])
+        raise
+    store.set_followup_comment(followup["id"], written["id"])
+    logger.info(
+        '{"event": "task_checkin_answered", "followup_id": "%s", "task_id": "%s", '
+        '"answer": "%s", "channel": "%s"}',
+        followup["id"],
+        task_id,
+        answer,
+        actor.channel,
+    )
+    return present.present(task.me, [task.row], today=_today(actor))[0]
+
+
+def checkin_for(me: visibility.Viewer, row: dict[str, Any]) -> dict[str, Any] | None:
+    """012 contracts §7.3 — the reader's open check-in on the task, while it
+    is open and they are still its assignee; None otherwise."""
+    if row.get("status") not in rules.OPEN or row.get("assignee_id") != me.id:
+        return None
+    followup = store.open_followup(row["id"], me.id)
+    if followup is None:
+        return None
+    return {
+        "id": followup["id"],
+        "asked_at": followup["asked_at"],
+        "rule": followup["rule"],
+        "why": agent.RULE_LABEL[followup["rule"]],
+    }
 
 
 def sign_off_notes(me: visibility.Viewer, row: dict[str, Any]) -> list[dict[str, Any]]:

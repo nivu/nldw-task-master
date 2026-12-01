@@ -187,6 +187,8 @@ COPIED: Final = (
     # 012 FR-AGT-OUT-05: the outcome and its criteria, never a submission.
     "outcome",
     "criteria",
+    # 012 FR-AGT-FOL-10: "Agent follows up".
+    "follow",
 )
 
 

@@ -19,6 +19,7 @@ the requester's account is active.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Final
 
 from app.domain.tasks import rules
@@ -47,6 +48,23 @@ ALREADY: Final = "This task is already waiting for sign-off."
 WAITING_SIGN_OFF: Final = "This task is waiting for sign-off."
 REQUESTER_ONLY: Final = "Only the person who asked for this task can do that."
 NOT_SUBMITTED: Final = "This task is not waiting for sign-off."
+FOLLOW_REQUESTER: Final = (
+    "Only the person who asked for this task can change whether the agent follows it."
+)
+
+
+@dataclass(frozen=True)
+class Switches:
+    """D15 — the settings of S2 to S4, read once per request or run."""
+
+    followups: bool = False
+    ai: bool = False
+    approvals: bool = False
+
+
+OFF: Final = Switches()
+#: The app_settings keys that take only true or false (FR-AGT-ROLL-03).
+SWITCH_KEYS: Final = ("tasks_agent_followups",)
 
 
 def clean(outcome: Any, criteria: Any) -> tuple[str | None, list[str]]:
@@ -176,11 +194,41 @@ def withdrawn(task: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def follow_refusal(task: dict[str, Any], actor_id: str) -> Refusal | None:
+    """FR-AGT-FOL-10 — only the requester turns "Agent follows up" on or
+    off, at any level, on a task with no workspace."""
+    if task.get("workspace_id") is not None:
+        return 422, CRM_TASK
+    if task.get("created_by") != actor_id:
+        return 403, FOLLOW_REQUESTER
+    return None
+
+
+def follows(
+    task: dict[str, Any], requester_active: bool, requester_level: int, switches: Switches
+) -> bool:
+    """FR-AGT-FOL-01 — whether the agent follows the task now."""
+    return (
+        switches.followups
+        and task.get("follow") is not False
+        and needs_sign_off(task, requester_active)
+        and task.get("status") in rules.OPEN
+        and requester_level >= LEVEL
+    )
+
+
 def state(
-    task: dict[str, Any], viewer_id: str, level: int, requester_active: bool
+    task: dict[str, Any],
+    viewer_id: str,
+    level: int,
+    requester_active: bool,
+    *,
+    requester_level: int = 0,
+    switches: Switches = OFF,
 ) -> dict[str, Any]:
-    """FR-AGT-REV-09 — `TaskOut.sign_off`: whether the task needs sign-off,
-    since when it is submitted, and what this reader may do now."""
+    """FR-AGT-REV-09, FR-AGT-FOL-10 — `TaskOut.sign_off`: whether the task
+    needs sign-off, since when it is submitted, whether the agent follows it,
+    and what this reader may do now."""
     needed = needs_sign_off(task, requester_active)
     is_open = task.get("status") in rules.OPEN
     mine = task.get("created_by") == viewer_id
@@ -188,10 +236,13 @@ def state(
     return {
         "needed": needed,
         "submitted_at": submitted,
+        "follow": task.get("follow") is not False,
+        "following": follows(task, requester_active, requester_level, switches),
         "may": {
             "set_outcome": change_refusal(task, viewer_id, level) is None,
             "submit": needed and is_open and not submitted and task.get("assignee_id") == viewer_id,
             "approve": needed and is_open and mine,
             "send_back": needed and mine and bool(submitted),
+            "set_follow": switches.followups and mine and needed and is_open,
         },
     }

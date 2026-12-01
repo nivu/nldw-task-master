@@ -387,6 +387,11 @@ def first_working_day(cal: Calendar, today: date) -> date | None      # S4
 `asked_on` and `answer_due_on` as `date`, timestamps as aware `datetime`,
 and `sent` (the carrying send's `sent_at` is set).
 
+As built in S2, `Decisions` holds its four S2 parts and `agent_text.HEADINGS`
+their five headings; the parts marked S4 above (`approved`, `week`,
+`first_working_day` and their headings) are added with T309. The rules
+accept the stored strings as well as `date`/`datetime`.
+
 #### 12.2.3 `backend/app/domain/tasks/agent_text.py` (new, pure)
 
 ```python
@@ -410,9 +415,12 @@ class Checkin:
 def escape(text: str) -> str                       # & < > for Slack mrkdwn
 def task_url(base_url: str, path: str, task_id: str) -> str   # f"{base}{path}?task={id}"
 def compose(*, checkins: list[Checkin], decisions: Decisions, names: dict[str, str],
-            base_url: str, path: str, today: date) -> tuple[str, list[dict]]
+            base_url: str, path: str, today: date,
+            more_checkins: bool = False) -> tuple[str, list[dict]]
     # (plain-text email body, Slack blocks) per contracts §7.5; parts in HEADINGS order;
     # each part capped (MAX_CHECKINS, MAX_DECISIONS across decision parts) with MORE;
+    # `more_checkins`: the job claimed only the first MAX_CHECKINS of more (as built);
+    # a part's Slack lines are packed into sections of at most 3,000 characters;
     # OPENING first and STOP last in both forms
 def form(followup_id: str, answer: str) -> dict    # the modal view, contracts §7.5
 ```
@@ -530,11 +538,15 @@ calls through the modules (tests replace `holidays.holidays_by_person`,
      `visibility.sight(…, present.facts(task, links)) != "none"` for each
      task in the message, links read once with `store.list_links(ids)`; a
      task the person cannot see is left out.
+   - **My Tasks off**: a person whose `rollout.level_for(person, default)` is
+     below 1 gets no check-ins (they could not answer one, FR-AGT-FOL-12),
+     only their decisions as a requester.
    - Nothing left → next person.
    - `claimed = store.claim_agent_send(person_id, today.isoformat(),
      [{"task_id", "rule"} …], {"followups": [ids of the reported blocked,
      more_time and unanswered followups]})`. `None` (the day is already
-     sent) → next person.
+     sent) → next person. The claim raising → log `task_agent_claim_failed`
+     with the person id, next person.
    - `text, blocks = agent_text.compose(…)` with the claimed followup ids,
      `names` of the tasks' people and of the followups' people (a decision
      names who answered), `settings.FRONTEND_URL.rstrip("/")` and
@@ -543,7 +555,11 @@ calls through the modules (tests replace `holidays.holidays_by_person`,
    - `sent = notify.send_one(Message(email, name, agent_text.SUBJECT, text),
      blocks)`. `sent.channel` None → `store.release_agent_send` and log
      `task_agent_undelivered` (a later hour tries again). Else
-     `store.mark_agent_sent(send_id, now, sent.channel, sent.slack_user_id)`
+     `store.mark_agent_sent(send_id, now, sent.channel, sent.slack_user_id)`,
+     tried twice; both raising → log `task_agent_mark_failed` with the send
+     and person ids and go on (never released by this run; the unsent claim
+     is released by a run 30 minutes on, which may send the day again, a
+     known edge),
      and log `task_agent_sent` with the send id, person id, channel and, when
      `sent.unconfirmed`, `"unconfirmed": true` (Slack's answer was lost after
      the post: the day stays claimed, so a DM that did arrive is never
@@ -621,11 +637,13 @@ passes `requester_level=` and `switches=` to `outcomes.state`.
   `submit_task` and `send_back` pass `actor.user.id` (the note's author),
   `update_task` and `complete_task` pass `actor.user.id` (the approver).
 - `TaskWorld` runs `notices.enqueue` as `notices.send` (`tasks_fake.py:745-773`);
-  the signatures stay call-compatible. One existing test records `enqueue`
-  with `lambda *args: jobs.append(args)` and unpacks a 4-tuple
+  the signatures stay call-compatible. Two existing tests record `enqueue`
+  with `lambda *args: jobs.append(args)`
   (`test_task_delegation_routes.py:170-177`,
-  `test_the_job_carries_ids_only`): it is edited on purpose (T109) to
-  accept `**kwargs` and assert that `by` is the actor's id, not text.
+  `test_the_job_carries_ids_only`, which unpacks a 4-tuple, and, as built,
+  `:272-280`, `test_an_assignee_replaced_before_the_job_ran_is_not_told`,
+  which replays the jobs): both are edited on purpose (T109) to accept
+  `**kwargs`, the first also asserting that `by` is the actor's id, not text.
 - A worker still running S1's `send_notice` rejects the `by` keyword with
   `TypeError` and the notice is lost, so S2 deploys the worker before the
   API (§12.14).
@@ -654,7 +672,7 @@ Order, by `slack.post_dm(message.recipient_email, message.subject, blocks)`'s
 |---|---|---|
 | `sent` | `chat.postMessage` answered `ok` | `Sent("slack", user_id)` |
 | `unknown` | `chat.postMessage` met a network error, timeout or unreadable answer (`_execute`'s `transport_failed`); `urllib` cannot tell a failure before the post from one after it, so both land here, and a person may miss one day rather than get two | `Sent("slack", user_id, unconfirmed=True)`: the claim is kept, so a DM that arrived is never followed by a second one that day (FR-AGT-FOL-04) and its buttons keep working |
-| `refused` | `chat.postMessage` answered `ok: false` with an error code | `Sent(None)`: released, a later hour retries (S2-R8) |
+| `refused` | `chat.postMessage` answered `ok: false` with an error code, or an HTTP error such as Slack's 429 rate limit (`_execute` returns `error: "http_<code>"`, never `transport_failed`: Slack answered) | `Sent(None)`: released, a later hour retries (S2-R8) |
 | `lookup_failed` | `users.lookupByEmail` failed for any reason but `users_not_found`: rate limit, timeout, network, `invalid_auth`, missing scope | `Sent(None)`: the person may well have Slack, so no email; released, a later hour retries |
 | `no_account` | `users.lookupByEmail` answered `users_not_found` | the email branch |
 
@@ -691,8 +709,10 @@ def respond(response_url: str, text: str) -> bool
 keyword (`slack.py:124`); `_get(path, token, *, timeout, label=None)` logs
 `label or path` (`slack.py:136-143`); `_execute` (`slack.py:146-163`) returns
 `{"ok": False, "transport_failed": True}` on a network, timeout or JSON
-error, which is how `post_dm` tells `unknown` from `refused` (callers that
-read only `ok` are unaffected); `send` and `_blocks` are not changed. No new
+error, which is how `post_dm` tells `unknown` from `refused`, and
+`{"ok": False, "error": "http_<code>"}` on an HTTP error (`HTTPError`, caught
+first: Slack answered, e.g. 429; FR-AGT-FOL-03) (callers that read only `ok`
+are unaffected); `send` and `_blocks` are not changed. No new
 scope: `views.open` and `chat.postMessage` need only the bot token, and
 `users:read.email` is already granted for `lookupByEmail`
 (`docs/operations/deployment.md:143`).

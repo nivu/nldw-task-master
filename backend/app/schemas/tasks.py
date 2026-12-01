@@ -94,6 +94,9 @@ class TaskPatch(BaseModel):
     # requester only (domain/tasks/outcomes).
     outcome: str | None = Field(default=None, max_length=500)
     criteria: list[str] | None = Field(default=None, max_length=5)
+    # 012 S2 (FR-AGT-FOL-10): "Agent follows up"; null changes nothing. Set
+    # by the task's requester only.
+    follow: bool | None = None
     expect_updated_at: datetime | None = None
 
 
@@ -140,6 +143,16 @@ class TaskNoteIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     note: str = Field(min_length=1, max_length=2_000)
+
+
+class TaskCheckinIn(BaseModel):
+    """012 contracts §7.4 `POST /tasks/{id}/checkin` — an answer to the
+    reader's open check-in (FR-AGT-FOL-11)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    answer: Literal["on_track", "blocked", "more_time"]
+    note: str | None = Field(default=None, max_length=500)
+    due_on: date | None = None
 
 
 class TaskCommentIn(BaseModel):

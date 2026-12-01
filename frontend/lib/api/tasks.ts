@@ -21,6 +21,7 @@ import type {
   QuickAddPreview,
   TaskAudienceIn,
   TaskBrief,
+  TaskCheckinIn,
   TaskComment,
   TaskDetail,
   TaskIn,
@@ -118,6 +119,10 @@ export const submitTask = (id: string, note: string) =>
 /** Spec 012 FR-AGT-REV-04 — the requester sends it back with what is missing. */
 export const sendBackTask = (id: string, note: string) =>
   call<TaskOut>(`/${id}/send-back`, { method: "POST", ...body({ note }) });
+
+/** Spec 012 FR-AGT-FOL-11 — the assignee answers the task agent's check-in. */
+export const answerCheckin = (id: string, payload: TaskCheckinIn) =>
+  call<TaskOut>(`/${id}/checkin`, { method: "POST", ...body(payload) });
 
 export const handBackTask = (id: string, note: string) =>
   call<TaskOut>(`/${id}/hand-back`, { method: "POST", ...body({ note }) });

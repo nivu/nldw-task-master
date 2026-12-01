@@ -316,6 +316,8 @@ def detail(actor: TaskActor, task_id: str) -> dict[str, Any]:
     out["history"] = history(actor, me, facts)
     # 012 FR-AGT-REV-10: why it was submitted or sent back, at any phase.
     out["sign_off_notes"] = service.sign_off_notes(me, row)
+    # 012 FR-AGT-FOL-11: the reader's own open check-in.
+    out["checkin"] = service.checkin_for(me, row)
     return out
 
 

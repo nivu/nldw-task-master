@@ -78,3 +78,48 @@ def deliver(message: Message) -> list[str]:
             message.subject,
         )
     return delivered
+
+
+@dataclass(frozen=True)
+class Sent:
+    """Spec 012 plan §12.5 — the one channel a message went by, or None.
+    `unconfirmed`: posted to Slack, but Slack's answer was lost."""
+
+    channel: str | None
+    slack_user_id: str | None = None
+    unconfirmed: bool = False
+
+
+def send_one(message: Message, blocks: list[dict]) -> Sent:
+    """Spec 012 D12 — Slack when the person has a Slack account, else email;
+    never both. Never raises; logs the channel and outcome only, never the
+    subject or the address."""
+    if settings.slack_enabled:
+        try:
+            dm = slack_adapter.post_dm(message.recipient_email, message.subject, blocks)
+        except Exception as exc:
+            logger.warning(
+                '{"event": "notification_failed", "channel": "slack", "error": "%s"}',
+                type(exc).__name__,
+            )
+            return Sent(None)
+        if dm.state == "sent":
+            return Sent("slack", dm.user_id)
+        if dm.state == "unknown":
+            return Sent("slack", dm.user_id, unconfirmed=True)
+        if dm.state != "no_account":
+            logger.warning(
+                '{"event": "notification_undelivered", "channel": "slack", "state": "%s"}', dm.state
+            )
+            return Sent(None)
+    if not settings.email_enabled:
+        return Sent(None)
+    try:
+        if email_adapter.send(message, log_address=False):
+            return Sent("email")
+    except Exception as exc:
+        logger.warning(
+            '{"event": "notification_failed", "channel": "email", "error": "%s"}',
+            type(exc).__name__,
+        )
+    return Sent(None)

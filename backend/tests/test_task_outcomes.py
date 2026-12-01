@@ -1,5 +1,5 @@
 """Outcomes and sign-off, the pure rules — spec 012 FR-AGT-OUT-01 to -03,
-FR-AGT-REV-01 to -09; `domain/tasks/outcomes`.
+FR-AGT-REV-01 to -09, FR-AGT-FOL-01, -10; `domain/tasks/outcomes`.
 
 Nav asked for the task; Dee is doing it.
 """
@@ -204,7 +204,15 @@ class TestState:
         assert outcomes.state(task(), DEE, 1, True) == {
             "needed": True,
             "submitted_at": None,
-            "may": {"set_outcome": False, "submit": True, "approve": False, "send_back": False},
+            "follow": True,
+            "following": False,
+            "may": {
+                "set_outcome": False,
+                "submit": True,
+                "approve": False,
+                "send_back": False,
+                "set_follow": False,
+            },
         }
 
     def test_the_requester_may_approve_and_once_submitted_send_back(self):
@@ -213,12 +221,14 @@ class TestState:
             "submit": False,
             "approve": True,
             "send_back": False,
+            "set_follow": False,
         }
         assert outcomes.state(task(**SUBMITTED), NAV, 5, True)["may"] == {
             "set_outcome": False,
             "submit": False,
             "approve": True,
             "send_back": True,
+            "set_follow": False,
         }
 
     def test_a_bystander_may_do_nothing(self):
@@ -234,3 +244,78 @@ class TestState:
         done = task(status="done")
         assert not any(outcomes.state(done, NAV, 5, True)["may"].values())
         assert not any(outcomes.state(done, DEE, 5, True)["may"].values())
+
+
+ON = outcomes.Switches(followups=True)
+
+
+class TestFollows:
+    """FR-AGT-FOL-01, -10."""
+
+    def test_followed_when_everything_holds(self):
+        assert outcomes.follows(task(), True, 5, ON)
+        assert outcomes.follows(task(**SUBMITTED), True, 5, ON)
+
+    def test_a_task_without_the_stored_column_is_followed(self):
+        assert "follow" not in task()
+        assert outcomes.follows(task(), True, 5, ON)
+
+    @pytest.mark.parametrize(
+        ("values", "active", "level", "switches"),
+        [
+            ({}, True, 5, outcomes.OFF),
+            ({"follow": False}, True, 5, ON),
+            ({}, False, 5, ON),
+            ({}, True, 4, ON),
+            ({"status": "done"}, True, 5, ON),
+            ({"status": "cancelled"}, True, 5, ON),
+            ({"outcome": None, "criteria": []}, True, 5, ON),
+            ({"assignee_id": NAV}, True, 5, ON),
+        ],
+    )
+    def test_not_followed(self, values, active, level, switches):
+        assert not outcomes.follows(task(**values), active, level, switches)
+
+    def test_only_the_requester_changes_the_switch(self):
+        assert outcomes.follow_refusal(task(), NAV) is None
+        assert outcomes.follow_refusal(task(), DEE) == (403, outcomes.FOLLOW_REQUESTER)
+        assert outcomes.follow_refusal(task(), EVE) == (403, outcomes.FOLLOW_REQUESTER)
+
+    def test_a_crm_task_is_refused_first(self):
+        assert outcomes.follow_refusal(task(workspace_id="ws"), NAV) == (422, outcomes.CRM_TASK)
+
+    def test_any_level_and_any_status(self):
+        assert outcomes.follow_refusal(task(status="done"), NAV) is None
+
+    def test_the_switch_keys(self):
+        assert outcomes.SWITCH_KEYS == ("tasks_agent_followups",)
+        assert outcomes.OFF == outcomes.Switches(followups=False, ai=False, approvals=False)
+
+
+class TestFollowState:
+    """FR-AGT-FOL-10 — `sign_off.follow`, `following`, `may.set_follow`."""
+
+    def test_off_by_default(self):
+        out = outcomes.state(task(), NAV, 5, True, requester_level=5)
+        assert (out["follow"], out["following"], out["may"]["set_follow"]) == (True, False, False)
+
+    def test_on_for_the_requester(self):
+        out = outcomes.state(task(), NAV, 5, True, requester_level=5, switches=ON)
+        assert (out["follow"], out["following"], out["may"]["set_follow"]) == (True, True, True)
+
+    def test_the_assignee_sees_following_but_may_not_set_it(self):
+        out = outcomes.state(task(), DEE, 1, True, requester_level=5, switches=ON)
+        assert (out["following"], out["may"]["set_follow"]) == (True, False)
+
+    def test_a_requester_below_level_5(self):
+        out = outcomes.state(task(), NAV, 4, True, requester_level=4, switches=ON)
+        assert (out["follow"], out["following"], out["may"]["set_follow"]) == (True, False, True)
+
+    def test_turned_off(self):
+        out = outcomes.state(task(follow=False), NAV, 5, True, requester_level=5, switches=ON)
+        assert (out["follow"], out["following"], out["may"]["set_follow"]) == (False, False, True)
+
+    def test_closed_or_not_needing_sign_off(self):
+        for values in ({"status": "done"}, {"assignee_id": NAV}):
+            out = outcomes.state(task(**values), NAV, 5, True, requester_level=5, switches=ON)
+            assert (out["following"], out["may"]["set_follow"]) == (False, False)

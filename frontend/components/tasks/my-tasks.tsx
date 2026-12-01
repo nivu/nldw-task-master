@@ -290,10 +290,27 @@ export function MyTasks({
   const filtered = useRef(false);
   const router = useRouter();
   const pathname = usePathname();
-  const asked = useSearchParams().get("view");
+  const params = useSearchParams();
+  const asked = params.get("view");
+  // Spec 012 FR-AGT-FOL-11: `?task=<id>`, the agent's link, opens that task once.
+  const linked = params.get("task");
+  const [linkedSeen, setLinkedSeen] = useState<string | null>(null);
+  if (linked && linked !== linkedSeen) {
+    setLinkedSeen(linked);
+    setOpen(linked);
+  }
   // The views are phase 2 (the Inbox phase 4); below that, `?view=` is ignored.
   const views = VIEWS.filter((v) => level >= v.level);
   const view: View = views.some((v) => v.value === asked) ? (asked as View) : "mine";
+
+  function closePanel() {
+    setOpen(null);
+    if (!linked) return;
+    const rest = new URLSearchParams(params.toString());
+    rest.delete("task");
+    const text = rest.toString();
+    router.replace(text ? `${pathname}?${text}` : pathname);
+  }
 
   function choose(next: View) {
     router.replace(next === "mine" ? pathname : `${pathname}?view=${next}`);
@@ -425,7 +442,7 @@ export function MyTasks({
       )}
       <TaskPanel
         taskId={open}
-        onOpenChange={(o) => !o && setOpen(null)}
+        onOpenChange={(o) => !o && closePanel()}
         onChanged={changed}
         onOpenTask={setOpen}
         projectsHref={projectsHref}

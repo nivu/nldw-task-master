@@ -1,7 +1,24 @@
 <!--
 Sync Impact Report
 ===================
-Version change: 1.2.0 -> 1.3.0 (MINOR - task keeping added to the Employee's
+Version change: 1.3.0 -> 1.4.0 (MINOR - the task agent and sign-off added to
+  the Employee's Journey). Prepared 2026-12-01 for spec 012 (FR-AGT-CHG-09,
+  D13); in force on the owner's instruction of 2026-12-01 to take the
+  recommended options, and his to reverse.
+Owner's explicit confirmation of this wording: pending (spec 012 owner
+  action 6; needed before tasks_agent_followups is switched on).
+Modified principles: None
+Added sections: two sentences in The Employee's Journey
+Removed sections: None
+Templates requiring updates:
+  - plan-template.md: OK
+  - spec-template.md: OK
+  - tasks-template.md: OK
+Follow-up TODOs: The owner may add 'or is being given one at its requester's
+  request' after 'tasks that carry an outcome' to cover S3 drafting (spec 012
+  plan S3-R6).
+
+Previous: 1.2.0 -> 1.3.0 (MINOR - task keeping added to the Employee's
   and Seller's journeys; the RLS rule worded as practised). Prepared
   2026-10-18 for spec 008 (§15.1); in force only once the owner has agreed it.
 Modified principles: I. Security-First (the RLS bullet says what every table
@@ -102,7 +119,10 @@ Friday before she saves, and finds it under This week in her task list. A
 task she keeps for herself is seen by her and nobody else — not her lead, not
 an admin. A task about a project is seen by the people who run that project;
 a task never carries hours, and her day log stays the only record of her
-time.
+time. When someone gives her a task with a stated outcome, she submits it and
+that person signs it off. The portal's agent may remind her of it, at most
+once a working day and never on a day she is away; it reads only tasks that
+carry an outcome, and never a task she keeps for herself.
 
 ### The Lead's Journey
 
@@ -338,4 +358,4 @@ include a constitution check:
 
 ---
 
-**Version**: 1.3.0 | **Ratified**: 2026-09-04 | **Last Amended**: 2026-10-18
+**Version**: 1.4.0 | **Ratified**: 2026-09-04 | **Last Amended**: 2026-12-01

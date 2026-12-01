@@ -169,12 +169,14 @@ class TestMessages:
 
     def test_the_job_carries_ids_only(self, world, monkeypatch):
         jobs: list[tuple] = []
-        monkeypatch.setattr(notices, "enqueue", lambda *args: jobs.append(args))
+        monkeypatch.setattr(notices, "enqueue", lambda *args, **kwargs: jobs.append((args, kwargs)))
         task = world.add("creator", title="Secret plan", assignee_id="assignee")
-        [(task_id, event, recipient, occurred_at)] = jobs
+        [((task_id, event, recipient, occurred_at), kwargs)] = jobs
         assert (task_id, event, recipient) == (task["id"], "assigned", ID["assignee"])
         assert occurred_at == str(world.tasks[task["id"]]["updated_at"])
-        assert "Secret" not in repr(jobs)
+        # 012 FR-AGT-MSG-04: who acted, by id, never by name.
+        assert kwargs == {"by": ID["creator"]}
+        assert "Secret" not in repr(jobs) and "Chitra" not in repr(jobs)
 
     def test_an_imported_task_sends_no_notice(self, world):
         uploader = CurrentUser(dict(world.fake.profiles[ID["owner"]]))
@@ -269,12 +271,12 @@ class TestMessageSight:
 
     def test_an_assignee_replaced_before_the_job_ran_is_not_told(self, world, monkeypatch):
         jobs: list[tuple] = []
-        monkeypatch.setattr(notices, "enqueue", lambda *args: jobs.append(args))
+        monkeypatch.setattr(notices, "enqueue", lambda *args, **kwargs: jobs.append((args, kwargs)))
         # A CRM task: Deepika, a member, still sees it once it is Tamil's.
         task = world.add("owner", assignee_id="member", links=_crm_link(world))
         _ok(world.call("owner", "PATCH", f"/{task['id']}", json={"assignee_id": ID["seller"]}))
-        for job in jobs:
-            notices.send(*job)
+        for args, kwargs in jobs:
+            notices.send(*args, **kwargs)
         assert _to(world) == [_email("seller")]
 
 

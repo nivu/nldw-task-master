@@ -88,7 +88,33 @@ export interface TaskOut {
 export interface TaskSignOff {
   needed: boolean;
   submitted_at: string | null;
-  may: { set_outcome: boolean; submit: boolean; approve: boolean; send_back: boolean };
+  /** Spec 012 FR-AGT-FOL-10: the stored "Agent follows up" switch. */
+  follow: boolean;
+  /** Spec 012 FR-AGT-FOL-01: the task agent follows this task now. */
+  following: boolean;
+  may: {
+    set_outcome: boolean;
+    submit: boolean;
+    approve: boolean;
+    send_back: boolean;
+    set_follow: boolean;
+  };
+}
+
+/** Spec 012 contracts §7.3 — the reader's open check-in on the task. */
+export interface TaskCheckin {
+  id: string;
+  asked_at: string;
+  rule: "overdue" | "due_soon" | "untouched";
+  why: string;
+}
+
+/** Spec 012 contracts §7.4 — POST /tasks/{id}/checkin. */
+export interface TaskCheckinIn {
+  answer: "on_track" | "blocked" | "more_time";
+  note?: string | null;
+  /** YYYY-MM-DD */
+  due_on?: string | null;
 }
 
 /** Contracts §2 — GET /tasks/{id}/comments (FR-TASK-DEL-04). */
@@ -97,8 +123,9 @@ export interface TaskComment {
   author: TaskPersonRef;
   body: string;
   /** A hand-back's note is kept as a comment (FR-TASK-DEL-03); spec 012
-   *  adds a submission's note (`evidence`) and a send-back's (`sent_back`). */
-  kind: "comment" | "hand_back" | "evidence" | "sent_back";
+   *  adds a submission's note (`evidence`), a send-back's (`sent_back`) and
+   *  an answer to the task agent's check-in (`checkin`). */
+  kind: "comment" | "hand_back" | "evidence" | "sent_back" | "checkin";
   created_at: string;
   may_delete: boolean;
 }
@@ -133,6 +160,8 @@ export interface TaskDetail extends TaskOut {
   history: TaskHistoryEntry[];
   /** Spec 012 FR-AGT-REV-04: the submission and send-back notes, oldest first. */
   sign_off_notes: TaskComment[];
+  /** Spec 012 FR-AGT-FOL-11: set only for the person it was asked of. */
+  checkin: TaskCheckin | null;
 }
 
 /** GET /tasks — My Tasks. */
@@ -238,6 +267,8 @@ export interface TaskPatch {
   /** Spec 012 FR-AGT-OUT-02: the requester only; null removes it. */
   outcome?: string | null;
   criteria?: string[];
+  /** Spec 012 FR-AGT-FOL-10: the requester only. */
+  follow?: boolean;
   expect_updated_at?: string;
 }
 

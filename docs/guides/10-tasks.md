@@ -166,6 +166,37 @@ outcome**.
   signed off.
 - CRM tasks cannot have an outcome yet.
 
+## The task agent's daily message
+
+When the task agent is switched on, it follows up tasks that have an
+outcome and need sign-off. At most once a working day, between 10:00 and
+17:00 your time, it sends you one message: on Slack if you have it, else by
+email. It never sends on a weekend, a holiday or a day you are on leave.
+
+- **If you are doing the task**, it checks in when the task is overdue, due
+  by your next working day, or has not changed for three working days. Answer
+  with one of three buttons, in Slack or on the task in the portal:
+  - **On track**: nothing else to say.
+  - **Blocked**: say what is in the way.
+  - **Need more time**: pick the date you need (within 90 days), and add a
+    note if you like.
+
+  Your answer is kept on the task as a check-in comment. The task itself does
+  not change: to move the due date, change it on the task. After two check-ins
+  with no answer, or while your new date is still ahead, it stops asking until
+  the task changes.
+- **If you asked for the task**, the same message lists what waits on you:
+  tasks waiting for your sign-off, and tasks reported blocked, asking for more
+  time, or with no answer to two check-ins. Each answer is reported to you once.
+
+Every link opens the task in the portal. If nothing needs saying, no message
+is sent.
+
+**Agent follows up.** On a task you asked for, the Outcome block has an
+**Agent follows up** box, on by default. Untick it to stop check-ins and
+reminders about that task. Only the person who asked for the task can change
+it. The person doing it sees "The task agent may check in on this task."
+
 ## Waiting on, Assigned by me and the brief
 
 My Tasks has four views across the top, and a fifth, **Inbox**, with the
@@ -311,6 +342,8 @@ your list:
 | `task_add` | adds a task, with notes, bucket, due date, priority, tags, an assignee by name or email, links and a parent |
 | `task_update` | changes a task's fields |
 | `task_complete` | marks a task done |
+| `task_submit` | submits a task with an outcome for sign-off, with a note of what you did |
+| `task_send_back` | sends a task waiting for your sign-off back, with what is missing |
 | `task_brief` | your morning brief, the same as the Brief view |
 | `inbox_add` | adds an idea, link or note to your own inbox (fourth stage) |
 

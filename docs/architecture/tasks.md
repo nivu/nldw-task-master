@@ -12,8 +12,10 @@ All four phases are built: the shared table, personal and project tasks,
 privacy, My Tasks, quick add, the Life OS import and the per-person switch
 (phase 1); delegation, the views and the morning brief (phase 2); day-log
 suggestions and recurrence (phase 3); voice capture, the Ideas and Reading
-inbox and the weekly review (phase 4). Six task tools: `task_add`,
-`task_list`, `task_update`, `task_complete`, `task_brief` and `inbox_add`.
+inbox and the weekly review (phase 4). Spec 012 adds outcomes and sign-off
+(level 5) and the task agent's daily follow-up. Eight task tools: `task_add`,
+`task_list`, `task_update`, `task_complete`, `task_submit`,
+`task_send_back`, `task_brief` and `inbox_add`.
 
 ---
 
@@ -179,6 +181,97 @@ on a task with a workspace (a CRM task, `tasks_outcome_no_workspace`).
 - `TaskOut.sign_off` is `{needed, submitted_at, may: {set_outcome, submit,
   approve, send_back}}`; `GET /tasks/{id}` adds `sign_off_notes`, so a
   reader without phase 2 still sees the notes. 008's `may` is unchanged.
+
+## The task agent follows up (spec 012, S2)
+
+On a task that needs sign-off, the task agent asks the assignee how it is
+going and tells the requester what waits on them, in one message a day.
+It never changes a task: an answer is a `checkin` comment, written through
+`task_apply` like any other.
+
+**Who is followed** (`domain/tasks/outcomes.follows`, the one definition):
+the setting `tasks_agent_followups` is `true`, the task's `follow` is true,
+it needs sign-off, it is Open or Waiting, its requester is at level 5 and
+its assignee is active. `TaskOut.sign_off` carries `follow` (the stored
+switch), `following` (followed now) and `may.set_follow` (the requester, on
+an open task that needs sign-off, while the setting is on). Only the
+requester changes `follow` (`PATCH /tasks/{id}` `{follow}`, or `task_update`),
+at any level; a CRM task cannot carry it. The next occurrence of a
+recurring task copies it.
+
+**The job.** `tasks.agent_tick` (`services/tasks/agent.tick`, default
+queue) runs from beat at minute 23 of every hour. With the setting off it
+returns at once. Otherwise it releases any day claimed more than 30 minutes
+ago and never sent (its check-ins go with it), reads the followed tasks,
+their check-ins and the people, and builds for each person:
+
+- **Check-ins** on the tasks they are doing (`domain/tasks/agent.py`):
+  overdue, due by the next working day, or no change for three working
+  days. Not on a submitted task, not within three working days of the last
+  check-in on it, not after two unanswered ones in a row or while an
+  answered "more time" date is still ahead, and not to a person whose My
+  Tasks is off (they could not answer).
+- **Decisions** for the tasks they asked for: waiting for their sign-off,
+  reported blocked, asked for more time, and no answer to two check-ins.
+  Each answer is reported once (`told_send_id`), naming who answered.
+
+The limits (FR-AGT-FOL-04): only between 10:00 and 17:00 in the person's
+own zone, only on their working days (not a weekend, a holiday of their
+location or a day of leave, pending and half days included; work from home
+is a working day), and at most one message per person per local day. At
+most 10 check-ins and 20 decisions go in a message, then "More are in the
+portal." A task the person can no longer see is left out. One run stops
+after 300 seconds and logs `out_of_time`; the next hour carries on.
+
+**The two tables** (`078_task_agent_followups.sql`). `task_agent_sends` is
+one row per person and local day, unique on both, claimed by
+`task_agent_claim` before anything is sent, which also writes that day's
+`task_followups` rows (one per check-in) and marks the decisions it will
+report. A failed send deletes the claim, and its check-ins with it, so a
+later hour tries again. Answers go through `task_followup_answer`, a
+conditional update that lets a check-in be answered once
+(`task_followup_unanswer` undoes it if the comment cannot be written).
+Both tables are logs: RLS on with no policy, nothing granted to the
+browser, the three functions for the service role only, no audit trigger.
+Only check-ins whose message was sent count for any rule.
+
+**The send path** (`notify.send_one`): Slack when the person has a Slack
+account, else email, never both. `slack.post_dm` looks the person up by
+email; only Slack's `users_not_found` falls through to email. A failed
+lookup (rate limit, timeout, token) or a refused post (an `ok: false`
+answer, or an HTTP error such as a 429 rate limit) sends nothing and
+releases the day. A post whose answer was lost keeps the day claimed, so
+nobody gets two in a day. Logs carry ids, channels and outcomes, never a
+title, a note, a subject or an address. Links are
+`{FRONTEND_URL}/tasks?task=<id>`, or `/crm?task=<id>` for a CRM-only person,
+which the CRM landing page forwards to that workspace's My Tasks with the
+task open.
+
+**The Slack actions** (`api/slack.py`, the same `/slack/interactions`
+route as the leave buttons). Each check-in has three buttons. *On track*
+answers at once and posts a short confirmation to `response_url`.
+*Blocked* and *Need more time* open a form (`views.open`); its submission
+answers in Slack's own reply, with a refusal shown on the form's field. The
+presser must be the Slack user the message went to, and that person must be
+active, have My Tasks on and still be the task's assignee; the actor is
+`TaskActor(kind="user", channel="slack")`, so the audit row's channel is
+`slack`. CRM-only people are not refused. On the web the same answer is
+`POST /tasks/{id}/checkin`; `GET /tasks/{id}` carries `checkin` only for
+the person asked.
+
+**The switch.** `tasks_agent_followups` takes `true` or `false` only
+(`update_setting`; anything else is refused). It is read through
+`store.switches()`, which fails closed: a stored `"true"` string or a read
+failure is off. Off stops the next run and hides "Agent follows up"; answers
+to messages already sent still work.
+
+Known edges: a CRM-only person gets the default location's holidays
+(they have no location); pending leave later rejected still kept that day
+quiet; ordinary comments do not count as a change for "no change for three
+working days", but a check-in answer does. If recording a sent message
+fails twice (`task_agent_mark_failed`), the claim stays unsent and a run
+30 minutes on may send that day again; a failed claim or record skips only
+that person.
 
 ## Phases 2 to 4
 
