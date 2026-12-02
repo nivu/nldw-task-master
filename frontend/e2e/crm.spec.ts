@@ -355,6 +355,9 @@ test.describe("views (S6)", () => {
     }
     await expect(page.getByRole("heading", { name: "Move to Qualification" })).toBeVisible();
     await expect(column(page, "qualification").locator(card(page, deal.id))).toBeVisible();
+    // The form opens on "Checking…" and grows when the preview arrives, which
+    // moves Cancel down: wait for it, or the click can land where Cancel was.
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Move to Qualification" })).toBeEnabled();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
     await expect(column(page, "discovery").locator(card(page, deal.id))).toBeVisible();
   });

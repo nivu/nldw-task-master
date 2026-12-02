@@ -341,8 +341,9 @@ Admin → People:
 
 - Set the role of each delivery head to **Manager**. A manager runs projects
   and sees money; they still do not approve leave unless they are also
-  somebody's approver. Until this is done nobody but the admin can create a
-  project, and there is no Projects link in anybody's navigation.
+  somebody's approver. Leads run projects too (FR-ROLE-07), but without
+  revenue or milestones, so until this is done nobody but the admin can set
+  a project's revenue or see money.
 - Record a **CTC period** (annual, with a start date; Admin → People → CTC)
   for everybody who will log project hours, and set revenue plus at least
   one phase on each project so monthly revenue exists. Every figure is
@@ -352,8 +353,10 @@ Admin → People:
   priced until it exists.
 
 Verify the guard, because it is the point of the release: signed in as a lead,
-`/projects` must show *Only a manager or admin can do that*, and the Effort
-page must have no Money or Resources tab.
+`/projects` must list projects with no revenue field and no money anywhere on
+the page, and the Effort page must have no Money or Resources tab. Signed in
+as a plain user, `/projects` must show *Only a lead, manager or admin can do
+that*.
 
 ### After expected days and sign-off rules (002 FR-ANALYTICS-07, 006 FR-SIGN) are deployed
 
