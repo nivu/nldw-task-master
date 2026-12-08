@@ -20,6 +20,8 @@ class TestSummarise:
             "sick": 0,
             "compoff": 0,
             "additional": 0,
+            "on_duty": 0,
+            "client_location": 0,
             "unrecognised": 0,
         }
 
@@ -39,6 +41,8 @@ class TestSummarise:
             "sick": 1,
             "compoff": 1,
             "additional": 1,
+            "on_duty": 1,
+            "client_location": 1,
             "unrecognised": 1,
         }
 

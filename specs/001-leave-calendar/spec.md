@@ -198,9 +198,9 @@ its primary users. The gate stays *"an admin created your account"*
 
 | ID | Requirement |
 |---|---|
-| FR-BOOK-01 | A user MUST be able to book a day as one of: work from home, casual leave, sick leave. |
+| FR-BOOK-01 | A user MUST be able to book a day as one of: work from home, casual leave, sick leave, comp-off (`006` FR-COMP), additional leave (FR-BOOK-13), on duty (FR-BOOK-14), client location (FR-BOOK-15). *Amended 8 December 2026.* |
 | FR-BOOK-02 | A booking MUST carry a duration of either full day (1.0) or half day (0.5). The API also accepts `"full"` / `"half"` (any case, or `"full day"` / `"half day"`) as synonyms, for booking and backfill alike. *Amended 10 October 2026.* |
-| FR-BOOK-03 | A booking MUST capture a free-text reason. A reason MUST be required for casual and sick leave, and for additional leave (FR-BOOK-13). *Amended 5 November 2026.* |
+| FR-BOOK-03 | A booking MUST capture a free-text reason. A reason MUST be required for casual and sick leave, for additional leave (FR-BOOK-13), for on duty (FR-BOOK-14) and for client location (FR-BOOK-15). *Amended 8 December 2026.* |
 | FR-BOOK-04 | The system MUST reject a booking on a declared holiday or a non-working day. |
 | FR-BOOK-05 | The system MUST reject a booking that would take the user's remaining allowance for that category below zero. |
 | FR-BOOK-06 | A day MUST hold at most one booking. Changing the category replaces the existing booking. |
@@ -211,6 +211,8 @@ its primary users. The gate stays *"an admin created your account"*
 | FR-BOOK-11 | Removing a booking MUST return its cost to the user's remaining allowance for that period. |
 | FR-BOOK-12 | The booking form MUST show the user's remaining allowance for the selected category before they confirm. |
 | FR-BOOK-13 | A user MUST be able to book **Additional leave** once their own leave is used up: for today once sick leave cannot cover the day, for a later day once casual leave cannot. It has no allowance, is refused while the matching allowance can still cover the day, and otherwise follows the booking rules (approval, lock, half days, reason). The portal MUST NOT call it unpaid or loss of pay; the company treats these days as loss of pay outside the portal. *Added 5 November 2026.* |
+| FR-BOOK-14 | A user MUST be able to book **On Duty** for a working day spent on the company's behalf away from the desk: attending an event, giving a guest lecture at a college, speaking at or attending a conference. It is a working day, not leave: no allowance, no balance, never counted as absence, leave or reduced capacity (FR-LEAD-01, `002` FR-ANALYTICS-06, `006` FR-UTIL-01), and it earns no comp-off. Once **approved**, it counts as a worked day on the timesheet: a full day is not expected to be logged and nobody is nudged for it; a half day, like a half day of leave, is still expected (`002` FR-ANALYTICS-07). While pending it changes nothing on the timesheet. Otherwise it follows the booking rules: today or a later day (an earlier day only by an admin, FR-BACK), not on a weekend or holiday (FR-BOOK-04), half or full day, reason required (which event, where), the lead approves, the lock. *Added 8 December 2026.* |
+| FR-BOOK-15 | A user MUST be able to book **Client location** for a working day spent at a client's office. It is a working day exactly like work from home — full capacity, still expected on the timesheet, hours logged as usual, no allowance, no balance, no comp-off — except that a reason (which client, where) is required. Today or a later day (earlier only by an admin, FR-BACK), not on a weekend or holiday, half or full day, the lead approves, the lock. *Added 8 December 2026.* |
 
 ### 5.4 Allowances and balances — FR-BAL
 
@@ -328,6 +330,8 @@ correct their own mistake and no ability at all to reach a genuine record.
 | Casual leave | Yes | No | Yes | Yes |
 | Sick leave | No | Yes | Yes | Yes |
 | Additional leave (FR-BOOK-13) | Yes, once casual is used up | Yes, once sick is used up | Yes | Yes |
+| On duty (FR-BOOK-14) — a working day | Yes | Yes | Yes | Yes |
+| Client location (FR-BOOK-15) — a working day | Yes | Yes | Yes | Yes |
 
 Casual leave is planned — a family event, an anniversary, an appointment. Sick
 leave is by nature unplanned and is marked the morning it happens. The system
@@ -412,7 +416,7 @@ One row per `auth.users` row. Replaces the starter template's `orgs` /
 | `id` | uuid | |
 | `user_id` | uuid | FK |
 | `date` | date | calendar date, no timezone |
-| `category` | enum | `wfh` / `casual` / `sick` |
+| `category` | enum | `wfh` / `casual` / `sick` / `compoff` / `additional` / `on_duty` / `client_location` (migrations 012, 076, 081) |
 | `duration` | numeric(2,1) | 1.0 or 0.5 |
 | `reason` | text | required per FR-BOOK-03 |
 | `status` | enum | see §6.4 |
@@ -530,7 +534,7 @@ small diff — never a rebuild. Nothing here is silently decided.
 | Q-04 | Fate of a pending booking that reaches its own date un-actioned. | **Auto-approve at lock.** A nightly sweep at 00:05 IST promotes them, writing `system` as the actor in the audit log. | `app/tasks/lock_sweep.py` | Devansh |
 | Q-05 | Who approves a lead's own leave, and who covers an absent lead? | **A lead's leave goes to an admin.** Concretely: a booking's approver is `profiles.lead_id`, and where that is null it falls to any admin. *No provisional answer existed in the source spec — this is our default.* | `app/domain/approval.py::approver_for` | Devansh |
 | Q-06 | Does the lead view show reasons, or only categories? | **Category only** in the team list; the reason is returned only on the approval screen, and only to the assigned lead or an admin. | `app/api/team.py` omits `reason` | Devansh |
-| Q-07 | Is a reason mandatory for work from home? | **Optional** for WFH; required for casual and sick (and additional leave, FR-BOOK-13). | `app/domain/rules.py::REASON_REQUIRED` | Devansh |
+| Q-07 | Is a reason mandatory for work from home? | **Optional** for WFH; required for casual and sick (and additional leave, FR-BOOK-13; on duty, FR-BOOK-14; client location, FR-BOOK-15 — working days, but the lead needs to know which event or client). | `app/domain/rules.py::REASON_REQUIRED` | Devansh |
 | Q-08 | Is booking beyond the allowance blocked, or allowed and flagged? | **Blocked.** The safer default and the easier one to relax later. | `app_settings.allow_excess_booking` (false) | Devansh |
 | Q-09 | Do consecutive leave days spanning a weekend consume the weekend? (The "sandwich" rule.) | **No** — weekends never consume. The setting exists and defaults to `false`; **the `true` branch is deliberately not implemented** (YAGNI — nobody has asked for it yet). Turning it on requires a small diff, not a migration. *No provisional answer existed in the source spec — this is our default.* | `app_settings.sandwich_rule` | Devansh |
 | Q-10 | Confirm project names for the eventual project dropdown. | Roadmap only. Not built. | — | Devansh |
@@ -550,6 +554,7 @@ small diff — never a rebuild. Nothing here is silently decided.
 | A-19 | **RESOLVED — confirmed 2026-09-04.** §6.1's table (casual leave, "same-day: No") is authoritative over FR-BOOK-09. Casual leave is bookable for a **future date only** — not for today. | The two read as a conflict: FR-BOOK-09 is a *floor* (no booking in the past) while the §6.1 table is a positive statement about notice. Casual leave is planned by definition; somebody taking an unplanned day off today is describing sick leave or work from home. Confirmed by the product owner; FR-BOOK-09 should be reworded in the next revision of this file to remove the ambiguity. |
 | A-20 | Sick leave cannot be booked for a **future** date. | §6.1's table, "planned ahead: No". Nobody knows they will be ill next Tuesday, and a future-dated sick day is almost always a mis-tap on casual. |
 | A-21 | **RESOLVED — decided 2026-09-04. Implemented.** An admin can record leave somebody already took, on a date that is already locked, as a **distinctly-labelled, audited action**. See §5.10. | Go-live happens partway through a month and the leave already taken has to be recorded. The alternative — quietly reducing each person's allowance to net it off — loses which days were taken, which is the "tracking that stops describing reality" problem from §1. |
+| A-22 | **On duty and client location (8 December 2026).** The owner decided: working days, full capacity, no allowance, free-text reason required, lead approves, today and future only (past days by admin backfill), no weekends or holidays, no comp-off, half days allowed; an approved On Duty day counts as worked, client location logs as normal. Taken on the owner's behalf (owner asked for the build end to end), each reversible: (a) the timesheet has no per-day expected-hours figure, only expected days, so a half day On Duty is still an expected day like a half day of leave, not "half the hours"; (b) On Duty is full capacity, so an approved full day with nothing logged lowers that month's utilisation; (c) an admin may also convert a day marked absent (FR-BACK-10) into either; (d) both appear like work from home in the Team roster, the dashboard (own counts, not under leave), the morning who's-out post and the calendar feed; (e) the task agent (`012`) treats both as working days; (f) client-location hours go in whichever column (office / home) the person chooses — no new column. | The owner answered the product questions on 8 December 2026 and asked for delivery without further check-ins. |
 
 ---
 

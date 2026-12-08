@@ -30,7 +30,15 @@ import { CATEGORY_LABEL } from "@/lib/api/types";
  * marking leave must "require no arithmetic from the person doing it".
  */
 
-const CATEGORIES: Category[] = ["wfh", "casual", "sick", "compoff", "additional"];
+const CATEGORIES: Category[] = [
+  "wfh",
+  "casual",
+  "sick",
+  "compoff",
+  "additional",
+  "on_duty",
+  "client_location",
+];
 
 export function BookingDialog({
   day,
@@ -64,12 +72,14 @@ export function BookingDialog({
   const notSetUp =
     category !== "compoff" &&
     category !== "additional" &&
+    category !== "on_duty" &&
+    category !== "client_location" &&
     balances.find((b) => b.category === category)?.configured === false;
-  // Q-07 — a reason is required for casual, sick and additional leave,
-  // optional for WFH and comp-off. The server enforces this; the form only
-  // mirrors it so the button state is honest before anyone presses it.
-  const reasonRequired =
-    category === "casual" || category === "sick" || category === "additional";
+  // Q-07 — a reason is required for everything but WFH and comp-off (on
+  // duty and client location say which event or client, FR-BOOK-14/15). The
+  // server enforces this; the form only mirrors it so the button state is
+  // honest before anyone presses it.
+  const reasonRequired = category !== "wfh" && category !== "compoff";
   const canSubmit = !busy && (!reasonRequired || reason.trim().length > 0);
 
   async function save() {
@@ -185,6 +195,16 @@ export function BookingDialog({
               For when your own leave is used up: sick leave for today, casual leave for a
               later day.
             </p>
+          ) : category === "on_duty" ? (
+            <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+              A working day at an event, guest lecture or conference for Nunnari. Uses no
+              allowance. Once your lead approves it, the day counts as worked.
+            </p>
+          ) : category === "client_location" ? (
+            <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+              A working day at a client&apos;s office. Uses no allowance; log your hours as
+              usual.
+            </p>
           ) : notSetUp ? (
             <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
               {CATEGORY_LABEL[category]} hasn&apos;t been set up yet — ask an admin.
@@ -213,7 +233,15 @@ export function BookingDialog({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={
-                category === "sick" ? "Fever" : category === "casual" ? "Dentist appointment" : ""
+                category === "sick"
+                  ? "Fever"
+                  : category === "casual"
+                    ? "Dentist appointment"
+                    : category === "on_duty"
+                      ? "Guest lecture at a college"
+                      : category === "client_location"
+                        ? "Which client, and where"
+                        : ""
               }
               rows={2}
               maxLength={500}

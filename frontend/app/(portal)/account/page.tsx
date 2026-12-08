@@ -22,6 +22,8 @@ const HISTORY_COLOUR: Record<Category, string> = {
   sick: "#f43f5e",
   compoff: "#10b981",
   additional: "#f59e0b",
+  on_duty: "#d946ef",
+  client_location: "#84cc16",
 };
 
 /**

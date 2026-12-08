@@ -54,7 +54,9 @@ after they left are never missing, and a week wholly outside those dates is
 not listed for them. Work from home is a working day, not leave: a
 work-from-home day with nothing logged counts as missing, and the number of
 work-from-home days shows as a small **WFH** badge. A half day of leave is
-still a day to log.
+still a day to log. Client location is a working day like work from home. An
+approved full day On Duty is not missing; a pending one, or a half day, still is. You
+approve both like leave, and the reason says which event or client.
 
 ## Comp-off claims
 

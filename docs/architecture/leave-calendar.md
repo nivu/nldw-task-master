@@ -42,6 +42,7 @@ a second with no database.
 | Is this day still editable? | `domain/rules.py::is_locked` | §6.3, FR-BOOK-08 |
 | May this category be booked for this date? | `domain/rules.py::check_timing` | §6.1, FR-BOOK-09/10 |
 | Is there enough allowance? | `domain/rules.py::check_allowance` | FR-BOOK-05 |
+| Does this booking take the day off the timesheet? | `domain/rules.py::excuses_logging` | FR-BOOK-14, 002 FR-ANALYTICS-07 |
 | What is the balance? | `domain/ledger.py` | FR-BAL, §7.3 |
 | Who may decide this? | `domain/approval.py::can_decide` | FR-APPR-05, Q-05 |
 | What does a day cost? | `domain/cost.py` | §6.2, Q-09 |
@@ -258,6 +259,13 @@ Thirteen additions, all thin over the existing model:
   `compoff_credits` (`services/compoff.py`, rules in `domain/compoff.py`);
   `bookings.create_or_replace` consumes them and withdraw / reject / release
   return them; a nightly task lapses expired ones.
+- **On duty / client location** (001 FR-BOOK-14/15, migration 081): working-day
+  categories with no allowance — in `CATEGORIES` and `REASON_REQUIRED`, never
+  in `LEAVE_CATEGORIES` or `ALLOWANCE_CATEGORIES`, so capacity, utilisation and
+  the forecast treat them as full days. The one place an approved On Duty day
+  stops being an expected timesheet day is `rules.excuses_logging`, read
+  through `services/timesheets.py::not_expected_days_for` by the week view,
+  coverage and the evening nudge.
 - **Locations**: `locations`, `profiles.location_id`, `holidays.location_id`
   (NULL = everywhere). `services/holidays.py` answers per person; the calendar,
   day form, week view, utilisation and hiring use it. Org-wide effort views

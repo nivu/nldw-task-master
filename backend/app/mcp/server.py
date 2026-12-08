@@ -266,10 +266,14 @@ async def book_leave(
     reason: str | None = None,
 ) -> dict:
     """Book a day for the connected person. CONFIRM WITH THEM FIRST.
-    category: wfh | casual | sick | additional. duration: "full" | "half" (or
-    1.0 / 0.5). reason: the person's own reason,
-    required for casual, sick and additional. Casual must be a future day; sick must be today; wfh may be
-    either. additional (Additional leave) has no allowance and is only for
+    category: wfh | casual | sick | additional | on_duty | client_location.
+    duration: "full" | "half" (or 1.0 / 0.5). reason: the person's own reason,
+    required for casual, sick and additional, on_duty and client_location.
+    Casual must be a future day; sick must be today; wfh, on_duty and
+    client_location may be either. on_duty (On Duty: an event, guest lecture
+    or conference for Nunnari) and client_location (working at a client's
+    office) are working days, not leave, with no allowance; the reason says
+    which event or client. additional (Additional leave) has no allowance and is only for
     when the person's own runs out: for today once sick leave is used up, for
     a future day once casual leave is used up. The portal refuses
     weekends, holidays, locked days and insufficient balance with a sentence
@@ -401,8 +405,11 @@ async def my_week(ctx: Context, week_start: str | None = None) -> dict:
     Each day: total hours, holiday, on_leave (duration of casual, sick or
     comp-off leave, else null), wfh (duration of an approved or pending
     work-from-home booking, else null; WFH is a working day, not leave) and
-    booked {category, label, duration}. missing_days lists the expected days
-    with nothing logged: a WFH day and a half day of leave are expected."""
+    booked {category, label, duration, status}. missing_days lists the
+    expected days with nothing logged: a WFH or client_location day and a half
+    day of leave are expected. on_duty and client_location are working days,
+    never on_leave; an approved full day on_duty counts as worked and is not
+    expected, a pending one still is."""
     return await _api(ctx, "GET", "/timesheet/week", params={"week_start": week_start})
 
 
@@ -410,7 +417,8 @@ async def my_week(ctx: Context, week_start: str | None = None) -> dict:
 async def someone_elses_week(ctx: Context, user_id: str, week_start: str | None = None) -> dict:
     """A report's or colleague's week, if this person may see it (their lead,
     a manager, or an admin). Same shape as my_week: on_leave is leave only
-    (casual, sick, comp-off); wfh is a working day and is still expected."""
+    (casual, sick, comp-off); wfh is a working day and is still expected, as
+    is client_location; an approved full day on_duty is not."""
     return await _api(
         ctx, "GET", f"/timesheet/of/{user_id}/week", params={"week_start": week_start}
     )
@@ -879,9 +887,11 @@ async def backfill_leave(
 ) -> dict:
     """ADMINS. Record leave already taken on a past (locked) day — the one
     sanctioned override of the lock. CONFIRM FIRST. category: wfh | casual |
-    sick | compoff | additional. duration: "full" | "half" (or 1.0 / 0.5).
-    reason: the person's own reason, required for casual, sick and additional,
-    optional for wfh and compoff. note: why it is being entered by hand, always required and shown
+    sick | compoff | additional | on_duty | client_location.
+    duration: "full" | "half" (or 1.0 / 0.5). reason: the person's own reason,
+    required for casual, sick and additional, on_duty and client_location,
+    optional for wfh and compoff. on_duty and client_location are working
+    days with no allowance. note: why it is being entered by hand, always required and shown
     to the person. The day must be a past weekday; weekends, holidays and a
     day that already holds a record are refused. If the day only holds an
     absence marked by mark_absent, it is replaced with this leave."""
@@ -912,10 +922,13 @@ async def convert_absence(
     """ADMINS. Turn a day marked absent (unrecognised, from mark_absent) into the
     leave actually taken, in place. CONFIRM FIRST. Counts against the person's
     allowance like any booking and is refused if the balance is short (comp-off
-    uses credits instead; additional has no allowance). category: wfh | casual
-    | sick | compoff | additional. duration: "full" | "half" (or 1.0 / 0.5).
-    reason: the person's own reason, required for casual, sick and additional. note: why it is being entered by hand, always
-    required. Returns balance_after (null for comp-off)."""
+    uses credits instead; additional, on_duty and client_location have no
+    allowance). category: wfh | casual | sick | compoff | additional | on_duty
+    | client_location. duration: "full" | "half" (or 1.0 / 0.5). reason: the
+    person's own reason, required for casual, sick and additional, on_duty and
+    client_location. note: why it is being entered by hand, always required.
+    Returns balance_after (null for comp-off and the categories with no
+    allowance)."""
     return await _api(
         ctx,
         "POST",
@@ -1010,8 +1023,9 @@ async def team_weeks(ctx: Context, week_start: str | None = None) -> dict:
     whose joined_on / left_on put the whole week outside their time here, are
     not listed, and days before portal_start_date are not missing. Each day
     has on_leave (casual, sick or comp-off only), wfh and booked {category,
-    label, duration}. WFH is a working day and still counts as an expected
-    day in missing_days; a half day of leave is still expected."""
+    label, duration, status}. WFH and client_location are working days and
+    still count as expected days in missing_days; a half day of leave or of
+    on_duty is still expected; an approved full day on_duty is not."""
     return await _api(ctx, "GET", "/team/timesheets", params={"week_start": week_start})
 
 

@@ -242,7 +242,7 @@ class TestCoverageRespectsJoiningAndLeaving:
         monkeypatch.setattr(analytics.db, "list_profiles", lambda: people)
         monkeypatch.setattr(analytics.db, "list_time_entries", lambda **_: [])
         monkeypatch.setattr(analytics, "holidays_between", lambda *_: set())
-        monkeypatch.setattr(analytics, "leave_days_for", lambda *_: {})
+        monkeypatch.setattr(analytics, "not_expected_days_for", lambda *_: {})
         monkeypatch.setattr(analytics, "today_in_company_tz", lambda: SUNDAY)
         monkeypatch.setattr(settings_store, "portal_start_date", lambda: None)
 

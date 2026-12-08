@@ -24,6 +24,9 @@ from app.worker import celery_app
 
 logger = logging.getLogger("nldw-task-master")
 
+#: 001 FR-BOOK-14/15 — working-day bookings: no leave wording, no allowance.
+_WORKING_AWAY = ("on_duty", "client_location")
+
 
 @celery_app.task(name="notifications.dispatch", bind=True, max_retries=3)
 def dispatch(self, event: str, booking_id: str) -> dict:  # noqa: ANN001
@@ -95,7 +98,11 @@ def _decided(booking: dict, subject: dict) -> list[str]:
         notify.Message(
             recipient_email=subject["email"],
             recipient_name=subject["display_name"],
-            subject=f"Your leave request was {verdict}",
+            subject=(
+                f"Your {CATEGORY_LABELS[booking['category']]} request was {verdict}"
+                if booking["category"] in _WORKING_AWAY
+                else f"Your leave request was {verdict}"
+            ),
             body=body,
             booking_id=booking["id"],
         )
@@ -108,11 +115,20 @@ def _released(booking: dict, subject: dict) -> list[str]:
         notify.Message(
             recipient_email=subject["email"],
             recipient_name=subject["display_name"],
-            subject="A leave day was released — that date is now a holiday",
+            subject=(
+                "A booked day was released — that date is now a holiday"
+                if booking["category"] in _WORKING_AWAY
+                else "A leave day was released — that date is now a holiday"
+            ),
             body=(
                 f"{booking['decision_note'] or 'A holiday was declared on that date.'}\n\n"
-                f"Your {_describe(booking)} has been cancelled and the days "
-                "returned to your allowance. You do not need to do anything."
+                f"Your {_describe(booking)} has been cancelled"
+                + (
+                    ""
+                    if booking["category"] in _WORKING_AWAY
+                    else " and the days returned to your allowance"
+                )
+                + ". You do not need to do anything."
             ),
             booking_id=booking["id"],
         )

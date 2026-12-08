@@ -12,7 +12,14 @@
  * owns the ledger.
  */
 
-export type Category = "wfh" | "casual" | "sick" | "compoff" | "additional";
+export type Category =
+  | "wfh"
+  | "casual"
+  | "sick"
+  | "compoff"
+  | "additional"
+  | "on_duty"
+  | "client_location";
 /** Spec 003 FR-ROLE-01 — `manager` sits between lead and admin. */
 export type Role = "user" | "lead" | "manager" | "admin";
 export type BookingStatus =
@@ -171,6 +178,8 @@ export interface TeamDay {
     sick: number;
     compoff: number;
     additional: number;
+    on_duty: number;
+    client_location: number;
     unrecognised: number;
   };
 }
@@ -314,6 +323,9 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   compoff: "Comp-off",
   /** Spec 001 FR-BOOK-13 — once the person's own allowance is used up. */
   additional: "Additional leave",
+  /** Spec 001 FR-BOOK-14/15 — working days away from the desk, not leave. */
+  on_duty: "On Duty",
+  client_location: "Client location",
 };
 
 export const CATEGORY_SHORT: Record<Category, string> = {
@@ -322,6 +334,8 @@ export const CATEGORY_SHORT: Record<Category, string> = {
   sick: "Sick",
   compoff: "Comp-off",
   additional: "Additional",
+  on_duty: "On duty",
+  client_location: "Client",
 };
 
 // ---------------------------------------------------------------------------
@@ -421,7 +435,12 @@ export interface TimesheetWeekDay {
   on_leave: string | null;
   /** Work from home is a working day, not leave. */
   wfh: string | null;
-  booked: { category: Category; label: string; duration: string } | null;
+  booked: {
+    category: Category;
+    label: string;
+    duration: string;
+    status: BookingStatus;
+  } | null;
   entries: TimesheetEntry[];
   total: string;
 }
@@ -828,7 +847,12 @@ export interface TeamWeek {
       holiday: boolean;
       on_leave: string | null;
       wfh: string | null;
-      booked: { category: Category; label: string; duration: string } | null;
+      booked: {
+    category: Category;
+    label: string;
+    duration: string;
+    status: BookingStatus;
+  } | null;
     }[];
     missing_days: string[];
     confirmation: { status: "confirmed" | "auto"; confirmed_at: string; note: string | null } | null;
@@ -1092,6 +1116,9 @@ export interface DashboardSummary {
       people: number;
       present: number;
       wfh: number;
+      /** Spec 001 FR-BOOK-14/15 — working, not leave. */
+      on_duty: number;
+      client_location: number;
       leave: Partial<Record<Category, number>>;
       unrecognised: number;
     };

@@ -18,7 +18,7 @@ from app.domain.calendar import is_weekend, today_in_company_tz
 # Categories and states — §6.1, §6.4
 # ---------------------------------------------------------------------------
 
-CATEGORIES = ("wfh", "casual", "sick", "compoff", "additional")
+CATEGORIES = ("wfh", "casual", "sick", "compoff", "additional", "on_duty", "client_location")
 CATEGORY_LABELS = {
     "wfh": "Work from home",
     "casual": "Casual leave",
@@ -27,17 +27,31 @@ CATEGORY_LABELS = {
     "compoff": "Comp-off",
     # FR-BOOK-13 — leave beyond the allowance; no allowance of its own.
     "additional": "Additional leave",
+    # FR-BOOK-14 / FR-BOOK-15 — working days away from the desk, not leave.
+    "on_duty": "On Duty",
+    "client_location": "Client location",
 }
 #: Categories that draw down a monthly allowance. Comp-off does not; it
 #: consumes credits earned by working a weekend or holiday (spec 006).
 ALLOWANCE_CATEGORIES = ("wfh", "casual", "sick")
-#: Categories that take the person out of work. Work from home is a working
-#: day: it is expected on the timesheet and is full capacity.
+#: Categories that take the person out of work. Work from home, on duty and
+#: client location are working days: full capacity, never absence.
 LEAVE_CATEGORIES = ("casual", "sick", "compoff", "additional")
 
 
 def is_leave(category: str | None) -> bool:
     return category in LEAVE_CATEGORIES
+
+
+def excuses_logging(category: str | None, status: str | None) -> bool:
+    """002 FR-ANALYTICS-07 — does this booking take the day off the timesheet?
+
+    Leave does, pending or approved. An *approved* On Duty day does too: it is
+    a worked day the person need not log (FR-BOOK-14). It stays out of
+    `is_leave`, which also drives capacity and utilisation, where On Duty is
+    full capacity. A pending On Duty day is still expected.
+    """
+    return is_leave(category) or (category == "on_duty" and status == "approved")
 
 
 FULL_DAY = Decimal("1.0")
@@ -46,13 +60,16 @@ VALID_DURATIONS = (HALF_DAY, FULL_DAY)
 
 #: Q-07 — a reason is required for casual and sick leave, optional for work
 #: from home. Sick and casual are absences someone else has to plan around;
-#: work from home is not.
+#: work from home is not. On duty and client location are working days, but
+#: the lead needs to know where (the event, the client) — FR-BOOK-14/15.
 REASON_REQUIRED = {
     "wfh": False,
     "casual": True,
     "sick": True,
     "compoff": False,
     "additional": True,
+    "on_duty": True,
+    "client_location": True,
 }
 
 #: §6.1 — casual leave is planned (a family event, an appointment) and may not
@@ -64,11 +81,21 @@ ALLOWS_SAME_DAY = {
     "sick": True,
     "compoff": False,
     "additional": True,
+    "on_duty": True,
+    "client_location": True,
 }
 
 #: §6.1 — sick leave cannot be booked in advance; nobody knows they will be ill
 #: next Tuesday. A future-dated sick day is almost always a mis-tap on casual.
-ALLOWS_FUTURE = {"wfh": True, "casual": True, "sick": False, "compoff": True, "additional": True}
+ALLOWS_FUTURE = {
+    "wfh": True,
+    "casual": True,
+    "sick": False,
+    "compoff": True,
+    "additional": True,
+    "on_duty": True,
+    "client_location": True,
+}
 
 #: §6.4 — the states that draw down an allowance. Everything else (rejected,
 #: withdrawn, released, unrecognised) returns it.

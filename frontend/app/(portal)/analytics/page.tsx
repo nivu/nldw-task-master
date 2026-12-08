@@ -435,8 +435,9 @@ export default function AnalyticsPage() {
             <CardHeader>
               <CardTitle className="text-base">Who has logged what</CardTitle>
               <CardDescription>
-                Working days only — weekends, holidays and full days of leave
-                are not gaps. Work from home is a working day.
+                Working days only — weekends, holidays, full days of leave and
+                approved full days on duty are not gaps. Work from home and
+                client location are working days.
               </CardDescription>
             </CardHeader>
             <CardContent className="divide-y p-0">

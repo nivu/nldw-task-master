@@ -37,7 +37,7 @@ token. All times Asia/Kolkata. Each is a setting an admin can switch off.
 
 | ID | Requirement |
 |---|---|
-| FR-NUDGE-01 | 18:00 on a working day: anyone with nothing logged for today, who is not on full-day leave (work from home is not leave), is told, with a link. Setting `nudge_hour`, `nudges_enabled`. |
+| FR-NUDGE-01 | 18:00 on a working day: anyone with nothing logged for today, who is not on full-day leave (work from home is not leave) or an approved full day on duty (`001` FR-BOOK-14; client location is not excused — *amended 8 December 2026*), is told, with a link. Setting `nudge_hour`, `nudges_enabled`. |
 | FR-NUDGE-02 | Friday 17:00: each lead receives their reports' missing days for the week. |
 | FR-NUDGE-03 | Monday 09:00: each manager receives who is over 100% in the coming week. |
 | FR-NUDGE-04 | An admin can send themselves a test message to prove the token works. |
@@ -67,7 +67,7 @@ token. All times Asia/Kolkata. Each is a setting an admin can switch off.
 
 | ID | Requirement |
 |---|---|
-| FR-UTIL-01 | Per person per month: billable hours (projects with a client), internal project hours, activity hours, capacity hours (working days × the person's contracted hours a day — 8 full time, `005` FR-CTC-06 — less approved leave, not work from home), utilisation = billable ÷ capacity. Q-04. |
+| FR-UTIL-01 | Per person per month: billable hours (projects with a client), internal project hours, activity hours, capacity hours (working days × the person's contracted hours a day — 8 full time, `005` FR-CTC-06 — less approved leave, not work from home, on duty or client location — *amended 8 December 2026*), utilisation = billable ÷ capacity. Q-04. |
 | FR-UTIL-02 | Target utilisation is a setting (`utilisation_target`, 80). Below target is shown, never ranked. |
 | FR-UTIL-03 | Bench: per person per week for the next N weeks, allocated %; under `bench_threshold` (60) is bench. Manager tier. *Amended 14 October 2026 by `007`: released allocations and archived projects are not counted, and CRM-only accounts are not on the bench (`007` FR-CRM-CHG-02, -03, -04).* |
 | FR-UTIL-04 | Leads see utilisation for their reports; managers everyone. |

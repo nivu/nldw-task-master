@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.domain.calendar import is_weekend
-from app.domain.rules import CATEGORIES
+from app.domain.rules import LEAVE_CATEGORIES
 
 #: FR-DASH-09 — the last working day's coverage below this is an alert.
 COVERAGE_ALERT_BELOW = Decimal("0.80")
@@ -46,15 +46,19 @@ def last_working_day(today: date, holidays: set[date]) -> date:
 
 
 def day_status(user_ids: list[str], bookings: list[dict]) -> dict[str, Any]:
-    """Present, working from home, on leave by category, or flagged
-    unrecognised — everyone exactly once (the Team page's rule, FR-LEAD-01).
-    A pending request counts as away, as it does there."""
+    """Present, working from home / on duty / at a client location, on leave
+    by category, or flagged unrecognised — everyone exactly once (the Team
+    page's rule, FR-LEAD-01). A pending request counts as booked, as it does
+    there. On duty and client location are working days, never leave
+    (001 FR-BOOK-14/15)."""
     by_user = {b["user_id"]: b for b in bookings}
-    leave = {c: 0 for c in CATEGORIES if c != "wfh"}
+    leave = {c: 0 for c in LEAVE_CATEGORIES}
     out: dict[str, Any] = {
         "people": len(user_ids),
         "present": 0,
         "wfh": 0,
+        "on_duty": 0,
+        "client_location": 0,
         "leave": leave,
         "unrecognised": 0,
     }
@@ -64,8 +68,8 @@ def day_status(user_ids: list[str], bookings: list[dict]) -> dict[str, Any]:
             out["present"] += 1
         elif booking["status"] == "unrecognised":
             out["unrecognised"] += 1
-        elif booking.get("category") == "wfh":
-            out["wfh"] += 1
+        elif booking.get("category") in ("wfh", "on_duty", "client_location"):
+            out[booking["category"]] += 1
         elif booking.get("category"):
             leave[booking["category"]] = leave.get(booking["category"], 0) + 1
     return out
