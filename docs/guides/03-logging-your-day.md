@@ -62,7 +62,12 @@ you save. People do finish something on a sick day, and refusing would make the
 effort vanish from the project.
 
 Work from home is not leave. A work-from-home day is a normal working day: log
-it as usual, and you get the evening reminder if nothing is logged.
+it as usual, and you get the evening reminder if nothing is logged. The same
+goes for a **Client location** day.
+
+An **On Duty** day (an event, guest lecture or conference) counts as worked
+once your lead approves it: a full day needs nothing logged and you get no
+reminder. Until it is approved, or for a half day, log as usual.
 
 ## Why the note matters
 

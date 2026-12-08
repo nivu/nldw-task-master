@@ -17,7 +17,7 @@ from typing import Any
 
 from app.domain import timesheets as rules
 from app.domain.calendar import today_in_company_tz
-from app.domain.rules import CATEGORY_LABELS, CONSUMING_STATES, is_leave
+from app.domain.rules import CATEGORY_LABELS, CONSUMING_STATES, excuses_logging, is_leave
 from app.services import audit, settings_store
 from app.services import supabase as db
 from app.services.tasks import suggestions as task_suggestions
@@ -69,13 +69,31 @@ def leave_days_for(
     return out
 
 
+def not_expected_days_for(
+    user_ids: list[str], start: date, end: date
+) -> dict[str, dict[date, Decimal]]:
+    """Days off the timesheet per person, as fractions of a day — FR-ANALYTICS-07.
+
+    Leave (pending or approved, as `leave_days_for`) plus approved On Duty
+    (001 FR-BOOK-14), which is a worked day the person need not log. Only for
+    judging which days are expected to be logged: capacity and utilisation
+    read `leave_days_for`, where On Duty is full capacity.
+    """
+    out: dict[str, dict[date, Decimal]] = {}
+    for user_id, days in bookings_by_day_for(user_ids, start, end).items():
+        for day, booking in days.items():
+            if excuses_logging(booking["category"], booking["status"]):
+                out.setdefault(user_id, {})[day] = Decimal(booking["duration"])
+    return out
+
+
 def bookings_by_day_for(
     user_ids: list[str], start: date, end: date, *, statuses: frozenset[str] = CONSUMING_STATES
 ) -> dict[str, dict[date, dict]]:
     """Approved and pending bookings of every category, per person per day.
 
-    Each value is `{category, label, duration}`, so a view can tell work from
-    home apart from leave.
+    Each value is `{category, label, duration, status}`, so a view can tell
+    work from home apart from leave, and approved On Duty from pending.
     """
     rows = db.list_bookings(
         user_ids=user_ids,
@@ -90,6 +108,7 @@ def bookings_by_day_for(
             "category": row["category"],
             "label": CATEGORY_LABELS.get(row["category"], row["category"]),
             "duration": str(row["duration"]),
+            "status": row["status"],
         }
     return out
 
@@ -359,8 +378,8 @@ def week_for(user_id: str, monday: date) -> dict[str, Any]:
         )
 
     # FR-ANALYTICS-07 — the one definition of an expected day, shared with
-    # coverage: a full day of leave is not expected; a half day of leave and
-    # a work-from-home day are.
+    # coverage: a full day of leave or of approved On Duty is not expected; a
+    # half day of either, and a work-from-home or client-location day, are.
     joined_on, left_on = rules.employment(db.get_profile(user_id) or {})
     expected = rules.expected_log_days(
         monday,
@@ -368,7 +387,9 @@ def week_for(user_id: str, monday: date) -> dict[str, Any]:
         today=today,
         holidays=holidays,
         leave_days={
-            day: Decimal(b["duration"]) for day, b in booked.items() if is_leave(b["category"])
+            day: Decimal(b["duration"])
+            for day, b in booked.items()
+            if excuses_logging(b["category"], b["status"])
         },
         portal_start=settings_store.portal_start_date(),
         joined_on=joined_on,

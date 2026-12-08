@@ -19,7 +19,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, field_validator
 
-Category = Literal["wfh", "casual", "sick", "compoff", "additional"]
+Category = Literal["wfh", "casual", "sick", "compoff", "additional", "on_duty", "client_location"]
+#: The categories with a monthly allowance (`rules.ALLOWANCE_CATEGORIES`); the
+#: allowances table refuses any other.
+AllowanceCategory = Literal["wfh", "casual", "sick"]
 Role = Literal["user", "lead", "manager", "admin"]
 Status = Literal["pending", "approved", "rejected", "withdrawn", "released", "unrecognised"]
 
@@ -193,7 +196,7 @@ class AllowanceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    category: Category
+    category: AllowanceCategory
     days: Decimal = Field(ge=0, le=365)
     user_id: str | None = None
 

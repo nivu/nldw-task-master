@@ -123,6 +123,11 @@ def create_or_replace(
         )
         remaining = duration
         configured = True
+    elif category not in rules.ALLOWANCE_CATEGORIES:
+        # FR-BOOK-14 / FR-BOOK-15 — on duty and client location are working
+        # days with no allowance; nothing to draw down.
+        remaining = duration
+        configured = True
     else:
         balance = balances.balances_for(
             user_id,

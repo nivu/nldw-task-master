@@ -271,9 +271,12 @@ function TodayCard({ today }: { today: DashboardSummary["today"] }) {
         {today.holiday || today.is_weekend ? (
           <p className="text-sm text-muted-foreground">{today.holiday ?? "Weekend"}</p>
         ) : (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Stat label="In" value={String(s.present)} />
             <Stat label="Working from home" value={String(s.wfh)} />
+            {/* Spec 001 FR-BOOK-14/15 — working away from the desk, not leave. */}
+            <Stat label="On duty" value={String(s.on_duty ?? 0)} />
+            <Stat label="Client location" value={String(s.client_location ?? 0)} />
             <Stat
               label="On leave"
               value={String(away.reduce((sum, [, n]) => sum + n, 0))}

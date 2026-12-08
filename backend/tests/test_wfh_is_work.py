@@ -168,6 +168,7 @@ class TestLeaveCategories:
             "category": "wfh",
             "label": "Work from home",
             "duration": "1.0",
+            "status": "approved",
         }
 
 
@@ -197,6 +198,7 @@ class TestWeekFor:
             "category": "casual",
             "label": "Casual leave",
             "duration": "1.0",
+            "status": "approved",
         }
 
         assert days["2026-10-01"]["booked"] is None

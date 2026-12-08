@@ -18,6 +18,8 @@ const RING_COLOUR: Record<Category, string> = {
   sick: "#f43f5e",
   compoff: "#10b981",
   additional: "#f59e0b",
+  on_duty: "#d946ef",
+  client_location: "#84cc16",
 };
 import { getMyCompoff } from "@/lib/api/portal";
 import { CATEGORY_LABEL, CATEGORY_SHORT } from "@/lib/api/types";
@@ -35,13 +37,15 @@ import { cn } from "@/lib/utils";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/** FR-CAL-02 — the three categories must be told apart at a glance. */
+/** FR-CAL-02 — the categories must be told apart at a glance. */
 const CATEGORY_STYLE: Record<Category, string> = {
   wfh: "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200",
   casual: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
   sick: "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200",
   compoff: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
   additional: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  on_duty: "bg-fuchsia-100 text-fuchsia-900 dark:bg-fuchsia-950 dark:text-fuchsia-200",
+  client_location: "bg-lime-100 text-lime-900 dark:bg-lime-950 dark:text-lime-200",
 };
 
 export default function CalendarPage() {

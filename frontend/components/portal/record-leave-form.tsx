@@ -8,7 +8,15 @@ import { Label } from "@/components/ui/label";
 import type { Category } from "@/lib/api/types";
 import { CATEGORY_LABEL } from "@/lib/api/types";
 
-const CATEGORIES: Category[] = ["wfh", "casual", "sick", "compoff", "additional"];
+const CATEGORIES: Category[] = [
+  "wfh",
+  "casual",
+  "sick",
+  "compoff",
+  "additional",
+  "on_duty",
+  "client_location",
+];
 
 export interface RecordLeaveInput {
   category: Category;
@@ -39,9 +47,8 @@ export function RecordLeaveForm({
   });
   const [busy, setBusy] = useState(false);
 
-  // Q-07 — casual and sick need the person's reason.
-  const reasonRequired =
-    form.category === "casual" || form.category === "sick" || form.category === "additional";
+  // Q-07 — everything but WFH and comp-off needs the person's reason.
+  const reasonRequired = form.category !== "wfh" && form.category !== "compoff";
   const ready = form.note.trim() && (!reasonRequired || form.reason.trim()) && !busy;
 
   return (

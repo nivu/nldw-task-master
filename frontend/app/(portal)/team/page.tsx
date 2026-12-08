@@ -163,9 +163,11 @@ export default function TeamPage() {
         <div className="rounded-md bg-muted p-3 text-sm">{notice}</div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-9">
         <Stat label="Present" value={teamDay.summary.present} />
         <Stat label="WFH" value={teamDay.summary.wfh} />
+        <Stat label="On duty" value={teamDay.summary.on_duty} />
+        <Stat label="Client location" value={teamDay.summary.client_location} />
         <Stat label="Casual" value={teamDay.summary.casual} />
         <Stat label="Sick" value={teamDay.summary.sick} />
         <Stat label="Comp-off" value={teamDay.summary.compoff} />
@@ -176,8 +178,9 @@ export default function TeamPage() {
       {/* Shown once, not on every row: the difference between the two buttons. */}
       {isAdmin && fixable && (
         <p className="text-xs text-muted-foreground">
-          Record leave taken counts against their allowance. Mark absent records an unexplained
-          absence and uses no allowance.
+          Record leave taken counts against their allowance (on duty, client location and
+          additional leave use none). Mark absent records an unexplained absence and uses no
+          allowance.
         </p>
       )}
 

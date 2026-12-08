@@ -33,7 +33,7 @@ from app.services import capacity, settings_store
 from app.services import pnl as pnl_service
 from app.services import supabase as db
 from app.services.holidays import holidays_by_person
-from app.services.timesheets import holidays_between, leave_days_for
+from app.services.timesheets import holidays_between, leave_days_for, not_expected_days_for
 
 ZERO = Decimal("0.00")
 
@@ -121,7 +121,8 @@ def coverage(user_ids: list[str], start: date, end: date) -> dict[str, Any]:
     to look at. Every effort total elsewhere is only as trustworthy as this.
 
     A day is only "missing" if it was a working day for that person: weekends,
-    declared holidays and full days of approved leave are not gaps. Nor is any
+    declared holidays, full days of leave and full days of approved On Duty
+    (001 FR-BOOK-14) are not gaps. Nor is any
     day before `portal_start_date`, and people who do not log time
     (`profiles.logs_time`) are left out entirely — FR-ANALYTICS-07. Nor is
     any day before a person joined or after they left — FR-ANALYTICS-08.
@@ -142,7 +143,8 @@ def coverage_windows(user_ids: list[str], windows: list[tuple[date, date]]) -> l
     first = min(start for start, _ in windows)
     last = max(end for _, end in windows)
     holidays = holidays_between(first, last)
-    leave = leave_days_for(user_ids, first, last)
+    # Leave and approved On Duty (001 FR-BOOK-14) — not capacity's figure.
+    leave = not_expected_days_for(user_ids, first, last)
     entries = db.list_time_entries(user_ids=user_ids, start=first, end=last)
 
     logged: dict[str, set[date]] = {}

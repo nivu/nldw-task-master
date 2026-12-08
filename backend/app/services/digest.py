@@ -15,7 +15,7 @@ from app.services import supabase as db
 from app.services.holidays import holidays_by_person
 from app.services.notify import Message, deliver
 from app.services.notify import slack as slack_adapter
-from app.services.timesheets import leave_days_for
+from app.services.timesheets import not_expected_days_for
 
 
 def _portal(path: str = "") -> str:
@@ -58,7 +58,8 @@ def nothing_logged_today(today: date | None = None) -> dict[str, Any]:
     ]
     ids = [p["id"] for p in people]
     holidays = holidays_by_person(ids, today, today)
-    leave = leave_days_for(ids, today, today)
+    # Full-day leave or approved On Duty (001 FR-BOOK-14) is not chased.
+    leave = not_expected_days_for(ids, today, today)
     logged = {e["user_id"] for e in db.list_time_entries(user_ids=ids, start=today, end=today)}
     sent = 0
     for person in people:

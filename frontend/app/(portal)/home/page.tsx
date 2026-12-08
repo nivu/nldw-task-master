@@ -29,6 +29,8 @@ const RING: Record<Category, string> = {
   sick: "#f43f5e",
   compoff: "#10b981",
   additional: "#f59e0b",
+  on_duty: "#d946ef",
+  client_location: "#84cc16",
 };
 const RAG: Record<Rag, string> = { green: "bg-emerald-500", amber: "bg-amber-500", red: "bg-red-500" };
 
